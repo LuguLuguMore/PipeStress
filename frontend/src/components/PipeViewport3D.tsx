@@ -3,18 +3,23 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   AnalysisResponse,
-  DofSpec,
+  ForceDisplayMode,
   LoadCase,
   LoadCaseResult,
   MeshSupportDTO,
+  PipingProject,
   ResultField,
+  SupportConfig,
 } from "../types";
+import { computeAnchorLoad } from "../utils/anchorForces";
+import { SupportLoadTransferCard } from "./SupportLoadTransferCard";
 
 export type ViewMode = "3d" | "xy" | "xz" | "yz";
 export type RenderStyle = "3d" | "line";
 
 interface PipeViewport3DProps {
   analysis: AnalysisResponse | null;
+  project?: PipingProject | null;
   loadCases: LoadCase[];
   activeLoadCaseId: string;
   resultField: ResultField;
@@ -27,7 +32,9 @@ interface PipeViewport3DProps {
   showGhost: boolean;
   showSupports: boolean;
   showSoilSprings: boolean;
-  showReactions: boolean;
+  forceMode: ForceDisplayMode;
+  onChangeForceMode: (mode: ForceDisplayMode) => void;
+  showForceLabels: boolean;
   showNodeLabels: boolean;
   showSupportLabels: boolean;
   showMaxCallout: boolean;
@@ -35,6 +42,9 @@ interface PipeViewport3DProps {
   selectedSupportId: string | null;
   onSelectElement: (elementId: string | null) => void;
   onSelectSupport: (supportId: string | null) => void;
+  onSelectLoadCase: (lcId: string) => void;
+  onUpdateSupport?: (updated: SupportConfig) => void;
+  onDeleteSupport?: (supportId: string) => void;
 }
 
 // 20-step authentic ROHR2 / scientific jet-rainbow engineering colormap
@@ -66,14 +76,6 @@ function jetColor(t: number): THREE.Color {
   const idx = Math.min(COLOR_STOPS.length - 1, Math.floor(clamped * COLOR_STOPS.length));
   const [r, g, b] = COLOR_STOPS[idx];
   return new THREE.Color(r / 255, g / 255, b / 255);
-}
-
-function formatDofSpec(spec: DofSpec): string {
-  if (spec.kind === "rigid") return "starr";
-  if (spec.kind === "spring") return `k=${((spec.stiffness ?? 0) / 1e3).toFixed(1)} kN/m`;
-  if (spec.kind === "unilateral") return `einseitig (${spec.direction ?? "-"})`;
-  if (spec.kind === "gap") return `Spalt ${((spec.gap ?? 0) * 1000).toFixed(1)} mm`;
-  return "frei";
 }
 
 function toThree(coords: [number, number, number]): THREE.Vector3 {
@@ -281,6 +283,48 @@ function buildSupportAssembly(
       );
       grp.add(arrow);
     }
+  } else if (sup.support_type === "AxialStop") {
+    // Amber axial stop collar with twin end stop plates
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(pipeRadius * 1.24, pipeRadius * 1.24, 0.08 * scale, 18),
+      steelMat("#d97706")
+    );
+    collar.rotation.z = Math.PI / 2;
+    grp.add(collar);
+    for (const sx of [-0.14, 0.14]) {
+      const stopPlate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.03 * scale, pipeRadius * 2.2, 0.22 * scale),
+        steelMat("#b45309")
+      );
+      stopPlate.position.set(sx * scale, 0, 0);
+      grp.add(stopPlate);
+    }
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(0.34 * scale, 0.035 * scale, 0.28 * scale),
+      steelMat("#78350f")
+    );
+    base.position.set(0, -pipeRadius - 0.11 * scale, 0);
+    grp.add(base);
+  } else if (sup.support_type === "RodHanger") {
+    // Rigid rod hanger: pipe clamp + solid vertical steel rod + ceiling plate
+    const clamp = new THREE.Mesh(
+      new THREE.CylinderGeometry(pipeRadius * 1.18, pipeRadius * 1.18, 0.08 * scale, 18),
+      steelMat("#0f766e")
+    );
+    clamp.rotation.z = Math.PI / 2;
+    grp.add(clamp);
+    const rod = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018 * scale, 0.018 * scale, 0.52 * scale, 10),
+      steelMat("#334155")
+    );
+    rod.position.set(0, pipeRadius + 0.26 * scale, 0);
+    grp.add(rod);
+    const topPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22 * scale, 0.03 * scale, 0.22 * scale),
+      steelMat("#1e293b")
+    );
+    topPlate.position.set(0, pipeRadius + 0.52 * scale, 0);
+    grp.add(topPlate);
   } else {
     // SpringHanger: pipe clamp + helical 3D coil + green spring can + upper rod + ceiling plate
     const clamp = new THREE.Mesh(
@@ -367,12 +411,13 @@ function buildSoilSpringSymbol(pos: THREE.Vector3, pipeRadius: number): THREE.Li
 interface LabelAnchor {
   id: string;
   text: string;
-  kind: "node" | "support" | "max";
+  kind: "node" | "support" | "max" | "load" | "anchor";
   worldPos: THREE.Vector3;
 }
 
 export function PipeViewport3D({
   analysis,
+  project = null,
   loadCases,
   activeLoadCaseId,
   resultField,
@@ -385,7 +430,9 @@ export function PipeViewport3D({
   showGhost,
   showSupports,
   showSoilSprings,
-  showReactions,
+  forceMode,
+  onChangeForceMode,
+  showForceLabels,
   showNodeLabels,
   showSupportLabels,
   showMaxCallout,
@@ -393,6 +440,9 @@ export function PipeViewport3D({
   selectedSupportId,
   onSelectElement,
   onSelectSupport,
+  onSelectLoadCase,
+  onUpdateSupport,
+  onDeleteSupport,
 }: PipeViewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -530,12 +580,67 @@ export function PipeViewport3D({
         });
       }
     }
+
+    const activeLcKind = loadCases.find((l) => l.id === activeLoadCaseId)?.kind ?? "";
+    const isEnvLc = activeLcKind === "seismic_spectrum";
+    const showApplied = forceMode === "applied" || forceMode === "both";
+    const showAnchors = forceMode === "reactions" || forceMode === "both";
+
+    if (showForceLabels && showApplied) {
+      const applied = analysis.applied_loads?.[activeLoadCaseId];
+      if (applied) {
+        applied.nodal_loads.forEach((nl, idx) => {
+          const fMag = Math.hypot(...nl.force_n);
+          if (fMag < 1e-2) return;
+          items.push({
+            id: `load_n_${idx}`,
+            text: `${nl.node_id}: ${(fMag / 1e3).toFixed(2)} kN`,
+            kind: "load",
+            worldPos: toThree(nl.coords).add(new THREE.Vector3(0, 0.62, 0)),
+          });
+        });
+        if (applied.element_loads.length > 0) {
+          const rep = applied.element_loads[Math.floor(applied.element_loads.length / 2)];
+          if (rep.label) {
+            items.push({
+              id: "load_el_rep",
+              text: rep.label,
+              kind: "load",
+              worldPos: toThree(rep.midpoint).add(new THREE.Vector3(0, 0.68, 0)),
+            });
+          }
+        }
+      }
+    }
+
+    if (showForceLabels && showAnchors && lcRes) {
+      const pm = isEnvLc ? "±" : "";
+      for (const sup of analysis.mesh.supports) {
+        const reac = lcRes.support_reactions[sup.support_id];
+        if (!reac) continue;
+        const fMag = Math.hypot(reac.fx, reac.fy, reac.fz);
+        const mMag = Math.hypot(reac.mx, reac.my, reac.mz);
+        if (fMag < 10 && mMag < 10) continue;
+        const parts = [`${pm}${(fMag / 1e3).toFixed(2)} kN`];
+        if (mMag >= 50) parts.push(`M ${pm}${(mMag / 1e3).toFixed(2)} kNm`);
+        items.push({
+          id: `anc_${sup.support_id}`,
+          text: `${sup.support_id}: ${parts.join(" · ")}`,
+          kind: "anchor",
+          worldPos: toThree(sup.coords).add(new THREE.Vector3(0, -0.62, 0)),
+        });
+      }
+    }
+
     return items;
   }, [
     analysis,
+    loadCases,
     activeLoadCaseId,
     deformationScale,
     resultField,
+    forceMode,
+    showForceLabels,
     showNodeLabels,
     showSupportLabels,
     showMaxCallout,
@@ -934,8 +1039,111 @@ export function PipeViewport3D({
       }
     }
 
-    // 4. Reaction force arrows
-    if (showReactions && lcRes) {
+    // 4a. Mode 1: Applied external load case forces (Lastfall / Einwirkungen)
+    const showApplied = forceMode === "applied" || forceMode === "both";
+    const showAnchors = forceMode === "reactions" || forceMode === "both";
+    const activeLcKind = loadCases.find((l) => l.id === activeLoadCaseId)?.kind ?? "";
+    const isEnvLc = activeLcKind === "seismic_spectrum";
+
+    if (showApplied) {
+      const applied = analysis.applied_loads?.[activeLoadCaseId];
+      if (applied) {
+        const loadColor = theme === "light" ? 0xea580c : 0xf97316;
+        const elemLoads = applied.element_loads;
+        const stride = Math.max(1, Math.ceil(elemLoads.length / 16));
+        const sampled = elemLoads.filter((_, i) => i % stride === 0 || i === elemLoads.length - 1);
+
+        const distTailPts: THREE.Vector3[] = [];
+        for (const elLoad of sampled) {
+          const mid = toThree(elLoad.midpoint);
+          const tan = toThree(elLoad.tangent).normalize();
+
+          if (elLoad.load_kind === "distributed_force") {
+            const qVec = toThree(elLoad.vector_n_per_m);
+            const qMag = qVec.length();
+            if (qMag < 1e-3) continue;
+            const qDir = qVec.clone().normalize();
+            const arrowLen = 0.55;
+            const tail = mid.clone().sub(qDir.clone().multiplyScalar(arrowLen));
+            group.add(new THREE.ArrowHelper(qDir, tail, arrowLen, loadColor, 0.14, 0.08));
+            distTailPts.push(tail);
+          } else if (elLoad.load_kind === "thermal_strain") {
+            const isCooling = elLoad.scalar_value < 0;
+            const thColor = isCooling ? 0x0284c7 : loadColor;
+            const arrowLen = 0.28;
+            const offset = 0.16;
+            const pPlus = mid.clone().add(tan.clone().multiplyScalar(offset));
+            const pMinus = mid.clone().sub(tan.clone().multiplyScalar(offset));
+            if (isCooling) {
+              group.add(
+                new THREE.ArrowHelper(
+                  tan.clone().negate(),
+                  pPlus.clone().add(tan.clone().multiplyScalar(arrowLen)),
+                  arrowLen,
+                  thColor,
+                  0.11,
+                  0.06
+                )
+              );
+              group.add(
+                new THREE.ArrowHelper(
+                  tan.clone(),
+                  pMinus.clone().sub(tan.clone().multiplyScalar(arrowLen)),
+                  arrowLen,
+                  thColor,
+                  0.11,
+                  0.06
+                )
+              );
+            } else {
+              group.add(new THREE.ArrowHelper(tan.clone(), pPlus, arrowLen, thColor, 0.11, 0.06));
+              group.add(
+                new THREE.ArrowHelper(tan.clone().negate(), pMinus, arrowLen, thColor, 0.11, 0.06)
+              );
+            }
+          } else if (elLoad.load_kind === "internal_pressure" && elLoad.scalar_value > 0) {
+            const pColor = 0x9333ea;
+            const ref =
+              Math.abs(tan.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+            const u = new THREE.Vector3().crossVectors(tan, ref).normalize();
+            const v = new THREE.Vector3().crossVectors(tan, u).normalize();
+            for (const dir of [u, u.clone().negate(), v, v.clone().negate()]) {
+              const start = mid.clone().add(dir.clone().multiplyScalar(0.08));
+              group.add(new THREE.ArrowHelper(dir, start, 0.26, pColor, 0.09, 0.055));
+            }
+          }
+        }
+
+        if (distTailPts.length >= 2) {
+          const envGeom = new THREE.BufferGeometry().setFromPoints(distTailPts);
+          const envMat = new THREE.LineBasicMaterial({
+            color: loadColor,
+            transparent: true,
+            opacity: 0.55,
+          });
+          group.add(new THREE.Line(envGeom, envMat));
+        }
+
+        // Nodal applied forces (e.g., water hammer thrusts, point loads)
+        let maxNf = 0;
+        for (const nl of applied.nodal_loads) {
+          maxNf = Math.max(maxNf, Math.hypot(...nl.force_n));
+        }
+        if (maxNf > 1e-3) {
+          for (const nl of applied.nodal_loads) {
+            const fVec = toThree(nl.force_n);
+            const mag = fVec.length();
+            if (mag < 1e-2) continue;
+            const len = 0.5 + 0.9 * (mag / maxNf);
+            const dir = fVec.clone().normalize();
+            group.add(new THREE.ArrowHelper(dir, toThree(nl.coords), len, loadColor, 0.22, 0.12));
+          }
+        }
+      }
+    }
+
+    // 4b. Mode 2: Resulting support & anchor loads transferred into structure (F_anchor = -R_pipe)
+    if (showAnchors && lcRes) {
       let maxF = 0;
       for (const r of Object.values(lcRes.support_reactions)) {
         maxF = Math.max(maxF, Math.hypot(r.fx, r.fy, r.fz));
@@ -944,17 +1152,42 @@ export function PipeViewport3D({
         for (const sup of analysis.mesh.supports) {
           const reac = lcRes.support_reactions[sup.support_id];
           if (!reac) continue;
-          const fVec = toThree([reac.fx, reac.fy, reac.fz]);
+          // Load transferred from pipe into building/anchor = -R_pipe
+          const anchor = computeAnchorLoad(reac, sup.support_type, 160, isEnvLc);
+          const fVec = toThree([anchor.fx, anchor.fy, anchor.fz]);
           const mag = fVec.length();
-          if (mag < 1e-2) continue;
-          const len = 0.45 + 0.95 * (mag / maxF);
+          const origin = toThree(sup.coords);
           const color =
-            sup.support_id === selectedSupportId
-              ? 0xeab308
-              : theme === "light"
-              ? 0x0369a1
-              : 0x22d3ee;
-          group.add(new THREE.ArrowHelper(fVec.normalize(), toThree(sup.coords), len, color, 0.2, 0.1));
+            sup.support_id === selectedSupportId ? 0xeab308 : 0xdc2626;
+
+          if (mag >= 1e-2) {
+            const dir = fVec.clone().normalize();
+            const len = 0.48 + 0.95 * (mag / maxF);
+            group.add(new THREE.ArrowHelper(dir, origin, len, color, 0.22, 0.115));
+            if (isEnvLc) {
+              group.add(
+                new THREE.ArrowHelper(
+                  dir.clone().negate(),
+                  origin,
+                  len * 0.8,
+                  color,
+                  0.16,
+                  0.09
+                )
+              );
+            }
+          }
+
+          // Subtle ring moment indicator around anchor base when |M_anchor| > 10 Nm
+          if (anchor.mTotalNm > 10) {
+            const ring = new THREE.Mesh(
+              new THREE.TorusGeometry(0.24, 0.018, 8, 28, Math.PI * 1.55),
+              new THREE.MeshBasicMaterial({ color })
+            );
+            ring.rotation.x = Math.PI / 2;
+            ring.position.copy(origin).add(new THREE.Vector3(0, -0.14, 0));
+            group.add(ring);
+          }
         }
       }
     }
@@ -965,6 +1198,7 @@ export function PipeViewport3D({
     }
   }, [
     analysis,
+    loadCases,
     activeLoadCaseId,
     resultField,
     renderStyle,
@@ -973,7 +1207,7 @@ export function PipeViewport3D({
     showGhost,
     showSupports,
     showSoilSprings,
-    showReactions,
+    forceMode,
     selectedElementId,
     selectedSupportId,
     fieldMeta,
@@ -1004,13 +1238,15 @@ export function PipeViewport3D({
             null;
           const allLcRows = Object.entries(analysis.results.load_case_results).map(
             ([lcId, lcData]) => {
-              const lcName = loadCases.find((l) => l.id === lcId)?.name ?? lcId;
+              const lcObj = loadCases.find((l) => l.id === lcId);
+              const lcName = lcObj?.name ?? lcId;
+              const lcKind = lcObj?.kind ?? "";
               const r = lcData.support_reactions[selectedSupportId];
-              const fMag = r ? Math.hypot(r.fx, r.fy, r.fz) : 0;
-              return { lcId, lcName, r, fMag };
+              return { lcId, lcName, lcKind, r };
             }
           );
-          return { sup, activeReac, envCheck, allLcRows };
+          const activeLcKind = loadCases.find((l) => l.id === activeLoadCaseId)?.kind ?? "";
+          return { sup, activeReac, activeLcKind, envCheck, allLcRows };
         })()
       : null;
 
@@ -1040,6 +1276,8 @@ export function PipeViewport3D({
             onClick={
               a.kind === "support"
                 ? () => onSelectSupport(a.id.replace(/^sup_/, ""))
+                : a.kind === "anchor"
+                ? () => onSelectSupport(a.id.replace(/^anc_/, ""))
                 : undefined
             }
           >
@@ -1077,6 +1315,25 @@ export function PipeViewport3D({
       )}
 
       <div className="viewport-toolbar">
+        <div className="segmented-group" role="group" aria-label="Kräfte-Modus">
+          {(
+            [
+              ["applied", "1: Lastfall"],
+              ["reactions", "2: Ankerkräfte"],
+              ["both", "Beide"],
+              ["none", "Aus"],
+            ] as [ForceDisplayMode, string][]
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={`seg-btn ${forceMode === mode ? "active" : ""}`}
+              onClick={() => onChangeForceMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="segmented-group" role="group" aria-label="Ansicht">
           {(
             [
@@ -1144,6 +1401,31 @@ export function PipeViewport3D({
         </div>
       )}
 
+      {/* Force Legend & Active Load Case Summary */}
+      {forceMode !== "none" && analysis && (
+        <div className="force-legend">
+          <div className="force-legend-keys">
+            {(forceMode === "applied" || forceMode === "both") && (
+              <span className="legend-chip">
+                <span className="legend-swatch" style={{ background: "#ea580c" }} />
+                1: Einwirkung auf Rohr
+              </span>
+            )}
+            {(forceMode === "reactions" || forceMode === "both") && (
+              <span className="legend-chip">
+                <span className="legend-swatch" style={{ background: "#dc2626" }} />
+                2: Ankerlast (Rohr → Bauwerk)
+              </span>
+            )}
+          </div>
+          {analysis.applied_loads?.[activeLoadCaseId]?.summary && (
+            <div className="force-legend-summary">
+              {analysis.applied_loads[activeLoadCaseId].summary}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Synchronized Z-up engineering Coordinate Triad */}
       <div className="triad-widget" title="Globales Koordinatensystem (Z oben)">
         <svg ref={triadSvgRef} width="84" height="84" viewBox="0 0 84 84">
@@ -1157,121 +1439,26 @@ export function PipeViewport3D({
         </svg>
       </div>
 
-      {/* Support Inspector Card */}
+      {/* Support & Anchor Load-Transfer Inspector Card */}
       {selectedSupInfo && (
-        <div className="inspect-card inspect-card-wide">
-          <div className="inspect-header">
-            <strong>
-              Lager {selectedSupInfo.sup.support_id} ({selectedSupInfo.sup.support_type})
-            </strong>
-            <button type="button" onClick={() => onSelectSupport(null)}>
-              ×
-            </button>
-          </div>
-          <div className="inspect-meta">
-            Knoten: {selectedSupInfo.sup.node_id} · (
-            {selectedSupInfo.sup.coords.map((v) => v.toFixed(2)).join(", ")}) m
-            <br />
-            Reibung μ = {selectedSupInfo.sup.friction_mu.toFixed(2)}
-          </div>
-          <div className="dof-grid">
-            {(["ux", "uy", "uz", "rx", "ry", "rz"] as const).map((dof) => (
-              <div key={dof} className="dof-chip">
-                <span>{dof}:</span>{" "}
-                <strong>{formatDofSpec(selectedSupInfo.sup.restraints[dof])}</strong>
-              </div>
-            ))}
-          </div>
-
-          {selectedSupInfo.activeReac && (
-            <div className="inspect-block">
-              <div className="inspect-subtitle">Aktiver Lastfall ({activeLoadCaseId})</div>
-              <div className="force-grid">
-                <span>Fx: {(selectedSupInfo.activeReac.fx / 1e3).toFixed(2)} kN</span>
-                <span>Fy: {(selectedSupInfo.activeReac.fy / 1e3).toFixed(2)} kN</span>
-                <span>Fz: {(selectedSupInfo.activeReac.fz / 1e3).toFixed(2)} kN</span>
-                <span>Mx: {(selectedSupInfo.activeReac.mx / 1e3).toFixed(2)} kNm</span>
-                <span>My: {(selectedSupInfo.activeReac.my / 1e3).toFixed(2)} kNm</span>
-                <span>Mz: {(selectedSupInfo.activeReac.mz / 1e3).toFixed(2)} kNm</span>
-              </div>
-              <div className="force-totals">
-                |F| ={" "}
-                <strong>
-                  {(
-                    Math.hypot(
-                      selectedSupInfo.activeReac.fx,
-                      selectedSupInfo.activeReac.fy,
-                      selectedSupInfo.activeReac.fz
-                    ) / 1e3
-                  ).toFixed(2)}{" "}
-                  kN
-                </strong>{" "}
-                · |M| ={" "}
-                <strong>
-                  {(
-                    Math.hypot(
-                      selectedSupInfo.activeReac.mx,
-                      selectedSupInfo.activeReac.my,
-                      selectedSupInfo.activeReac.mz
-                    ) / 1e3
-                  ).toFixed(2)}{" "}
-                  kNm
-                </strong>
-              </div>
-            </div>
-          )}
-
-          {selectedSupInfo.envCheck?.allowable_force_n && (
-            <div className="inspect-block">
-              <div className="inspect-check-row" style={{ borderTop: "none" }}>
-                <span>
-                  Zul. F: (
-                  {selectedSupInfo.envCheck.allowable_force_n
-                    .map((v) => (v / 1e3).toFixed(1))
-                    .join(" / ")}
-                  ) kN
-                </span>
-                <span
-                  className={
-                    selectedSupInfo.envCheck.status === "FAIL" ? "txt-fail" : "txt-pass"
-                  }
-                >
-                  η = {(selectedSupInfo.envCheck.utilization * 100).toFixed(1)} % (
-                  {selectedSupInfo.envCheck.load_case_id})
-                </span>
-              </div>
-            </div>
-          )}
-
-          <div className="inspect-block">
-            <div className="inspect-subtitle">Alle Lastfälle (kN)</div>
-            <table className="mini-table">
-              <thead>
-                <tr>
-                  <th>LF</th>
-                  <th>Fx</th>
-                  <th>Fy</th>
-                  <th>Fz</th>
-                  <th>|F|</th>
-                </tr>
-              </thead>
-              <tbody>
-                {selectedSupInfo.allLcRows.map((row) => (
-                  <tr
-                    key={row.lcId}
-                    className={row.lcId === activeLoadCaseId ? "row-selected" : ""}
-                  >
-                    <td>{row.lcId}</td>
-                    <td>{row.r ? (row.r.fx / 1e3).toFixed(2) : "—"}</td>
-                    <td>{row.r ? (row.r.fy / 1e3).toFixed(2) : "—"}</td>
-                    <td>{row.r ? (row.r.fz / 1e3).toFixed(2) : "—"}</td>
-                    <td>{(row.fMag / 1e3).toFixed(2)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <SupportLoadTransferCard
+          support={selectedSupInfo.sup}
+          project={project}
+          supportConfig={
+            project?.supports.find((s) => s.id === selectedSupInfo.sup.support_id) ?? null
+          }
+          canDelete={(project?.supports.length ?? 0) > 1}
+          onUpdateSupport={onUpdateSupport}
+          onDeleteSupport={onDeleteSupport}
+          activeLoadCaseId={activeLoadCaseId}
+          activeLoadCaseKind={selectedSupInfo.activeLcKind}
+          activeReaction={selectedSupInfo.activeReac}
+          envCheck={selectedSupInfo.envCheck}
+          allLcRows={selectedSupInfo.allLcRows}
+          loadCases={loadCases}
+          onSelectLoadCase={onSelectLoadCase}
+          onClose={() => onSelectSupport(null)}
+        />
       )}
 
       {/* Element Inspector Card */}

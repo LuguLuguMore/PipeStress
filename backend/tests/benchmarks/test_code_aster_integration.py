@@ -5,8 +5,11 @@ Automatically skipped when the Docker aster-worker service is not running.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
+from pipestress.api.examples import EXAMPLE_PROJECTS
 from pipestress.catalog import CatalogStore
 from pipestress.meshing import generate_mesh
 from pipestress.model import (
@@ -380,3 +383,18 @@ def test_live_water_hammer_and_startup_shutdown() -> None:
         sd_lin.support_reactions["FIX1"].fx, rel=0.01
     )
     assert st_ast.support_reactions["FIX1"].fx * sd_ast.support_reactions["FIX1"].fx < 0.0
+
+
+@pytest.mark.code_aster
+def test_live_district_heating_kmr_and_liftoff_examples() -> None:
+    aster = _require_aster_worker()
+    catalog = CatalogStore.default()
+
+    for ex_id in ("district_heating_kmr", "plant_nonlinear_liftoff"):
+        project = EXAMPLE_PROJECTS[ex_id]
+        mesh = generate_mesh(project, catalog, max_element_length=0.5, bend_subdivisions=8)
+        res = aster.solve(project, mesh, catalog)
+        assert res.nonlinear_used is True
+        assert set(res.load_case_results.keys()) == {lc.id for lc in project.load_cases}
+        for lc_res in res.load_case_results.values():
+            assert math.isfinite(lc_res.max_displacement_m)

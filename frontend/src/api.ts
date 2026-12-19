@@ -1,10 +1,12 @@
 import type {
   AnalysisResponse,
+  CodeCheckReport,
   ExampleEntry,
   HealthResponse,
   Material,
   PipeSection,
   PipingProject,
+  ResultSet,
 } from "./types";
 
 const API_BASE = (
@@ -62,4 +64,38 @@ export function analyzeProject(
       bend_subdivisions: 8,
     }),
   });
+}
+
+export interface ReportRequestPayload {
+  project: PipingProject;
+  solver: "linear" | "code_aster";
+  format: "html" | "markdown";
+  bolt_spacing_mm: number;
+  project_number: string;
+  author: string;
+  results?: ResultSet;
+  code_check?: CodeCheckReport;
+}
+
+export async function generateReport(payload: ReportRequestPayload): Promise<string> {
+  const res = await fetch(`${API_BASE}/report`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...payload,
+      max_element_length: 0.5,
+      bend_subdivisions: 8,
+    }),
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const err = (await res.json()) as { detail?: string };
+      if (err.detail) detail = err.detail;
+    } catch {
+      // ignore non-JSON body
+    }
+    throw new Error(detail);
+  }
+  return res.text();
 }

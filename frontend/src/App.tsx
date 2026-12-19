@@ -5,18 +5,24 @@ import {
   fetchHealth,
   fetchMaterials,
   fetchSections,
+  generateReport,
 } from "./api";
+import { LoadCaseMatrix } from "./components/LoadCaseMatrix";
 import { PipeViewport3D, type RenderStyle, type ViewMode } from "./components/PipeViewport3D";
 import type {
   AnalysisResponse,
   ExampleEntry,
+  ForceDisplayMode,
   Material,
   PipeSection,
   PipingProject,
   ResultField,
+  SupportConfig,
 } from "./types";
+import { computeAnchorLoad } from "./utils/anchorForces";
+import { createNewSupport } from "./utils/supportPresets";
 
-type ResultTab = "code" | "reactions" | "displacements" | "modal";
+type ResultTab = "code" | "matrix" | "reactions" | "displacements" | "modal";
 
 export default function App() {
   const [examples, setExamples] = useState<ExampleEntry[]>([]);
@@ -36,11 +42,14 @@ export default function App() {
   const [resultField, setResultField] = useState<ResultField>("von_mises");
   const [viewMode, setViewMode] = useState<ViewMode>("3d");
   const [renderStyle, setRenderStyle] = useState<RenderStyle>("3d");
-  const [deformationScale, setDeformationScale] = useState<number>(25);
+  const [deformationScale, setDeformationScale] = useState<number>(10);
   const [showGhost, setShowGhost] = useState<boolean>(true);
   const [showSupports, setShowSupports] = useState<boolean>(true);
   const [showSoilSprings, setShowSoilSprings] = useState<boolean>(true);
-  const [showReactions, setShowReactions] = useState<boolean>(true);
+  const [forceMode, setForceMode] = useState<ForceDisplayMode>("both");
+  const [showForceLabels, setShowForceLabels] = useState<boolean>(true);
+  const [reactionScope, setReactionScope] = useState<"active" | "envelope">("active");
+  const [reactionSign, setReactionSign] = useState<"anchor" | "pipe">("anchor");
   const [showNodeLabels, setShowNodeLabels] = useState<boolean>(true);
   const [showSupportLabels, setShowSupportLabels] = useState<boolean>(true);
   const [showMaxCallout, setShowMaxCallout] = useState<boolean>(true);
@@ -64,6 +73,12 @@ export default function App() {
 
   const [jsonOpen, setJsonOpen] = useState<boolean>(false);
   const [jsonDraft, setJsonDraft] = useState<string>("");
+
+  const [reportOpen, setReportOpen] = useState<boolean>(false);
+  const [reportBusy, setReportBusy] = useState<boolean>(false);
+  const [reportProjectNr, setReportProjectNr] = useState<string>("");
+  const [reportAuthor, setReportAuthor] = useState<string>("");
+  const [reportBoltSpacing, setReportBoltSpacing] = useState<number>(160);
 
   const runAnalysis = useCallback(
     async (proj: PipingProject, targetSolver: "linear" | "code_aster") => {
@@ -141,6 +156,46 @@ export default function App() {
     }
   };
 
+  const handleUpdateSupport = (updated: SupportConfig) => {
+    updateProjectQuickParam((d) => {
+      const idx = d.supports.findIndex((s) => s.id === updated.id);
+      if (idx >= 0) d.supports[idx] = updated;
+    });
+  };
+
+  const handleAddSupport = () => {
+    if (!project) return;
+    const created = createNewSupport(project);
+    setSelectedSupportId(created.id);
+    setSelectedElementId(null);
+    updateProjectQuickParam((d) => {
+      d.supports.push(created);
+    });
+  };
+
+  const handleDeleteSupport = (supportId: string) => {
+    if (!project || project.supports.length <= 1) return;
+    if (selectedSupportId === supportId) setSelectedSupportId(null);
+    updateProjectQuickParam((d) => {
+      d.supports = d.supports.filter((s) => s.id !== supportId);
+    });
+  };
+
+  const handleResetSupports = () => {
+    const orig = examples.find((e) => e.id === selectedExampleId);
+    if (!orig) return;
+    setSelectedSupportId(null);
+    updateProjectQuickParam((d) => {
+      d.supports = structuredClone(orig.project.supports);
+    });
+  };
+
+  const supportsModified = useMemo(() => {
+    const orig = examples.find((e) => e.id === selectedExampleId);
+    if (!orig || !project) return false;
+    return JSON.stringify(orig.project.supports) !== JSON.stringify(project.supports);
+  }, [examples, selectedExampleId, project]);
+
   const topElementChecks = useMemo(() => {
     if (!analysis) return [];
     return [...analysis.code_check.element_checks]
@@ -171,6 +226,47 @@ export default function App() {
       void runAnalysis(parsed, solver);
     } catch (err) {
       setError(`Ungültiges JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleExportReport = async (format: "html" | "markdown", openInTab: boolean) => {
+    if (!project || !analysis) return;
+    setReportBusy(true);
+    setError(null);
+    try {
+      const content = await generateReport({
+        project,
+        solver,
+        format,
+        bolt_spacing_mm: reportBoltSpacing,
+        project_number: reportProjectNr,
+        author: reportAuthor,
+        results: analysis.results,
+        code_check: analysis.code_check,
+      });
+      const mime =
+        format === "html" ? "text/html;charset=utf-8" : "text/markdown;charset=utf-8";
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      if (openInTab && format === "html") {
+        window.open(url, "_blank", "noopener,noreferrer");
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } else {
+        const safeId = project.id.replace(/[^A-Za-z0-9_-]/g, "_") || "pipestress";
+        const ext = format === "html" ? "html" : "md";
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${safeId}_bericht.${ext}`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      }
+      setReportOpen(false);
+    } catch (err) {
+      setError(`Berichtsfehler: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setReportBusy(false);
     }
   };
 
@@ -221,6 +317,14 @@ export default function App() {
             onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
           >
             {theme === "light" ? "Dunkel" : "CAD Hell"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setReportOpen(true)}
+            disabled={!project || !analysis}
+          >
+            Bericht
           </button>
 
           <button type="button" onClick={openJsonEditor} disabled={!project}>
@@ -338,13 +442,27 @@ export default function App() {
               />
               Bodenfedern (Fernwärme)
             </label>
+            <div className="field">
+              <label htmlFor="force-mode-select">Kräfte-Modus</label>
+              <select
+                id="force-mode-select"
+                value={forceMode}
+                onChange={(e) => setForceMode(e.target.value as ForceDisplayMode)}
+              >
+                <option value="both">Beide (Lastfall + Ankerkräfte)</option>
+                <option value="applied">1: Einwirkungen / Lastfall</option>
+                <option value="reactions">2: Resultierende Ankerkräfte</option>
+                <option value="none">Aus</option>
+              </select>
+            </div>
+
             <label className="checkbox-row">
               <input
                 type="checkbox"
-                checked={showReactions}
-                onChange={(e) => setShowReactions(e.target.checked)}
+                checked={showForceLabels}
+                onChange={(e) => setShowForceLabels(e.target.checked)}
               />
-              Lagerreaktions-Pfeile
+              Kraft-Beschriftungen
             </label>
           </div>
 
@@ -549,6 +667,77 @@ export default function App() {
             )}
           </div>
 
+          {project && (
+            <div className="sidebar-section">
+              <div className="inspect-subtitle-row">
+                <h2 style={{ border: "none", margin: 0, padding: 0 }}>
+                  Lagerungskonzept ({project.supports.length})
+                </h2>
+                {supportsModified && (
+                  <button
+                    type="button"
+                    className="btn-link-sm"
+                    onClick={handleResetSupports}
+                    title="Originallager des Beispiels wiederherstellen"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+              <div className="support-list">
+                {project.supports.map((sup) => {
+                  const posLbl = sup.node_id
+                    ? sup.node_id
+                    : `${sup.segment_id} @ ${((sup.s ?? 0.5) * 100).toFixed(0)}%`;
+                  return (
+                    <div
+                      key={sup.id}
+                      className={`support-row ${
+                        selectedSupportId === sup.id ? "support-row-selected" : ""
+                      }`}
+                      onClick={() => handleSelectSupport(sup.id)}
+                    >
+                      <div className="support-row-info">
+                        <strong>{sup.id}</strong>
+                        <span>
+                          {sup.support_type} · {posLbl}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="support-row-del"
+                        disabled={project.supports.length <= 1}
+                        title={
+                          project.supports.length > 1
+                            ? "Lager löschen"
+                            : "Mindestens ein Lager erforderlich"
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteSupport(sup.id);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className="btn-add-support"
+                onClick={handleAddSupport}
+              >
+                + Lager hinzufügen
+              </button>
+              {solver === "code_aster" && supportsModified && (
+                <div className="anchor-disclaimer" style={{ marginTop: 4 }}>
+                  Geändert — „Berechnen“ für code_aster-Update klicken.
+                </div>
+              )}
+            </div>
+          )}
+
           {analysis && (
             <div className="sidebar-section">
               <h2>Modellinfo</h2>
@@ -575,6 +764,7 @@ export default function App() {
 
         <PipeViewport3D
           analysis={analysis}
+          project={project}
           loadCases={project?.load_cases ?? []}
           activeLoadCaseId={activeLoadCaseId}
           resultField={resultField}
@@ -587,7 +777,9 @@ export default function App() {
           showGhost={showGhost}
           showSupports={showSupports}
           showSoilSprings={showSoilSprings}
-          showReactions={showReactions}
+          forceMode={forceMode}
+          onChangeForceMode={setForceMode}
+          showForceLabels={showForceLabels}
           showNodeLabels={showNodeLabels}
           showSupportLabels={showSupportLabels}
           showMaxCallout={showMaxCallout}
@@ -595,6 +787,9 @@ export default function App() {
           selectedSupportId={selectedSupportId}
           onSelectElement={handleSelectElement}
           onSelectSupport={handleSelectSupport}
+          onSelectLoadCase={setActiveLoadCaseId}
+          onUpdateSupport={handleUpdateSupport}
+          onDeleteSupport={handleDeleteSupport}
         />
 
         <section className="results-panel">
@@ -609,10 +804,17 @@ export default function App() {
               </button>
               <button
                 type="button"
+                className={`tab-btn ${resultTab === "matrix" ? "active" : ""}`}
+                onClick={() => setResultTab("matrix")}
+              >
+                Lastfall-Matrix
+              </button>
+              <button
+                type="button"
                 className={`tab-btn ${resultTab === "reactions" ? "active" : ""}`}
                 onClick={() => setResultTab("reactions")}
               >
-                Lagerreaktionen
+                Lager- &amp; Ankerkräfte
               </button>
               <button
                 type="button"
@@ -727,50 +929,139 @@ export default function App() {
               </div>
             )}
 
+            {analysis && project && resultTab === "matrix" && (
+              <LoadCaseMatrix
+                analysis={analysis}
+                project={project}
+                activeLoadCaseId={activeLoadCaseId}
+                selectedSupportId={selectedSupportId}
+                boltSpacingMm={reportBoltSpacing}
+                onSelectCell={(supId, lcId) => {
+                  handleSelectSupport(supId);
+                  setActiveLoadCaseId(lcId);
+                }}
+              />
+            )}
+
             {analysis && resultTab === "reactions" && (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Lager</th>
-                    <th>Knoten</th>
-                    <th>Lastfall</th>
-                    <th>Fx [kN]</th>
-                    <th>Fy [kN]</th>
-                    <th>Fz [kN]</th>
-                    <th>Mx [kNm]</th>
-                    <th>My [kNm]</th>
-                    <th>Mz [kNm]</th>
-                    <th>η</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {analysis.code_check.support_checks.map((sc) => (
-                    <tr
-                      key={sc.support_id}
-                      style={{ cursor: "pointer" }}
-                      className={selectedSupportId === sc.support_id ? "row-selected" : ""}
-                      onClick={() => handleSelectSupport(sc.support_id)}
+              <>
+                <div className="tab-controls">
+                  <div className="segmented-group" role="group" aria-label="Lastfall-Umfang">
+                    <button
+                      type="button"
+                      className={`seg-btn ${reactionScope === "active" ? "active" : ""}`}
+                      onClick={() => setReactionScope("active")}
                     >
-                      <td>{sc.support_id}</td>
-                      <td>{sc.node_id}</td>
-                      <td>{sc.load_case_id}</td>
-                      <td>{(sc.fx_n / 1e3).toFixed(2)}</td>
-                      <td>{(sc.fy_n / 1e3).toFixed(2)}</td>
-                      <td>{(sc.fz_n / 1e3).toFixed(2)}</td>
-                      <td>{(sc.mx_nm / 1e3).toFixed(2)}</td>
-                      <td>{(sc.my_nm / 1e3).toFixed(2)}</td>
-                      <td>{(sc.mz_nm / 1e3).toFixed(2)}</td>
-                      <td>
-                        {sc.allowable_force_n ? `${(sc.utilization * 100).toFixed(1)} %` : "—"}
-                      </td>
-                      <td className={sc.status === "FAIL" ? "txt-fail" : "txt-pass"}>
-                        {sc.status}
-                      </td>
+                      Aktiver LF ({activeLoadCaseId})
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${reactionScope === "envelope" ? "active" : ""}`}
+                      onClick={() => setReactionScope("envelope")}
+                    >
+                      Hüllkurve (Max. alle LF)
+                    </button>
+                  </div>
+                  <div className="segmented-group" role="group" aria-label="Vorzeichen">
+                    <button
+                      type="button"
+                      className={`seg-btn ${reactionSign === "anchor" ? "active" : ""}`}
+                      onClick={() => setReactionSign("anchor")}
+                    >
+                      Ankerlast (Rohr → Bauwerk, −R)
+                    </button>
+                    <button
+                      type="button"
+                      className={`seg-btn ${reactionSign === "pipe" ? "active" : ""}`}
+                      onClick={() => setReactionSign("pipe")}
+                    >
+                      Reaktion (Lager → Rohr, +R)
+                    </button>
+                  </div>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Lager</th>
+                      <th>Typ</th>
+                      <th>Knoten</th>
+                      <th>Lastfall</th>
+                      <th>Fx [kN]</th>
+                      <th>Fy [kN]</th>
+                      <th>Fz [kN]</th>
+                      <th>|F| [kN]</th>
+                      <th>|M| [kNm]</th>
+                      <th>N_Dübel [kN]</th>
+                      <th>V_Dübel [kN]</th>
+                      <th>η</th>
+                      <th>Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {analysis.mesh.supports.map((sup) => {
+                      const envCheck = analysis.code_check.support_checks.find(
+                        (sc) => sc.support_id === sup.support_id
+                      );
+                      const lcId =
+                        reactionScope === "active"
+                          ? activeLoadCaseId
+                          : envCheck?.load_case_id ?? activeLoadCaseId;
+                      const lcKind = project?.load_cases.find((l) => l.id === lcId)?.kind ?? "";
+                      const isEnv = lcKind === "seismic_spectrum";
+                      const rawReac =
+                        reactionScope === "active"
+                          ? activeLcResult?.support_reactions[sup.support_id]
+                          : envCheck
+                          ? {
+                              support_id: envCheck.support_id,
+                              node_id: envCheck.node_id,
+                              fx: envCheck.fx_n,
+                              fy: envCheck.fy_n,
+                              fz: envCheck.fz_n,
+                              mx: envCheck.mx_nm,
+                              my: envCheck.my_nm,
+                              mz: envCheck.mz_nm,
+                            }
+                          : undefined;
+                      const anc = rawReac
+                        ? computeAnchorLoad(rawReac, sup.support_type, 160, isEnv)
+                        : null;
+                      const sign = reactionSign === "anchor" ? 1 : -1;
+                      const fx = rawReac ? (isEnv ? Math.abs(rawReac.fx) : sign * -rawReac.fx) : 0;
+                      const fy = rawReac ? (isEnv ? Math.abs(rawReac.fy) : sign * -rawReac.fy) : 0;
+                      const fz = rawReac ? (isEnv ? Math.abs(rawReac.fz) : sign * -rawReac.fz) : 0;
+                      const pm = isEnv ? "±" : "";
+                      const status = envCheck?.status ?? "PASS";
+                      return (
+                        <tr
+                          key={sup.support_id}
+                          style={{ cursor: "pointer" }}
+                          className={selectedSupportId === sup.support_id ? "row-selected" : ""}
+                          onClick={() => handleSelectSupport(sup.support_id)}
+                        >
+                          <td>{sup.support_id}</td>
+                          <td style={{ color: "var(--muted)" }}>{sup.support_type}</td>
+                          <td>{sup.node_id}</td>
+                          <td>{lcId}</td>
+                          <td>{rawReac ? `${pm}${(fx / 1e3).toFixed(2)}` : "—"}</td>
+                          <td>{rawReac ? `${pm}${(fy / 1e3).toFixed(2)}` : "—"}</td>
+                          <td>{rawReac ? `${pm}${(fz / 1e3).toFixed(2)}` : "—"}</td>
+                          <td>{anc ? `${pm}${(anc.fTotalN / 1e3).toFixed(2)}` : "—"}</td>
+                          <td>{anc ? `${pm}${(anc.mTotalNm / 1e3).toFixed(2)}` : "—"}</td>
+                          <td>{anc ? (anc.boltTensionMaxN / 1e3).toFixed(2) : "—"}</td>
+                          <td>{anc ? (anc.boltShearMaxN / 1e3).toFixed(2) : "—"}</td>
+                          <td>
+                            {envCheck?.allowable_force_n
+                              ? `${(envCheck.utilization * 100).toFixed(1)} %`
+                              : "—"}
+                          </td>
+                          <td className={status === "FAIL" ? "txt-fail" : "txt-pass"}>{status}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </>
             )}
 
             {analysis && resultTab === "displacements" && activeLcResult && (
@@ -844,6 +1135,75 @@ export default function App() {
           </div>
         </section>
       </div>
+
+      {reportOpen && (
+        <div className="modal-backdrop" onClick={() => setReportOpen(false)}>
+          <div className="modal-card modal-card-sm" onClick={(e) => e.stopPropagation()}>
+            <strong>Statischen Prüfbericht erstellen</strong>
+            <div className="field">
+              <label htmlFor="rep-proj-nr">Projekt-Nr.</label>
+              <input
+                id="rep-proj-nr"
+                type="text"
+                placeholder="z. B. 2026-0142"
+                value={reportProjectNr}
+                onChange={(e) => setReportProjectNr(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="rep-author">Bearbeiter</label>
+              <input
+                id="rep-author"
+                type="text"
+                placeholder="Name / Büro"
+                value={reportAuthor}
+                onChange={(e) => setReportAuthor(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="rep-bolt-a">Dübel-Lochabstand a [mm]</label>
+              <input
+                id="rep-bolt-a"
+                type="number"
+                min={40}
+                max={1000}
+                step={10}
+                value={reportBoltSpacing}
+                onChange={(e) => setReportBoltSpacing(Math.max(40, Number(e.target.value) || 160))}
+              />
+            </div>
+            <div className="report-actions-row">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={reportBusy}
+                onClick={() => void handleExportReport("html", true)}
+              >
+                Prüfbericht öffnen / Drucken (PDF)
+              </button>
+              <button
+                type="button"
+                disabled={reportBusy}
+                onClick={() => void handleExportReport("html", false)}
+              >
+                HTML herunterladen
+              </button>
+              <button
+                type="button"
+                disabled={reportBusy}
+                onClick={() => void handleExportReport("markdown", false)}
+              >
+                Markdown (.md) herunterladen
+              </button>
+            </div>
+            <div className="modal-actions">
+              <button type="button" onClick={() => setReportOpen(false)}>
+                Schließen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {jsonOpen && (
         <div className="modal-backdrop" onClick={() => setJsonOpen(false)}>

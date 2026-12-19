@@ -201,3 +201,31 @@ def test_api_examples_and_analyze_endpoints() -> None:
         assert body["code_check"]["design_code"] == ex["design_code"]
         if ex["id"] != "benchmark_hovgaard_3d":
             assert body["code_check"]["overall_status"] == "PASS"
+
+
+def test_analyze_applied_loads_and_static_equilibrium() -> None:
+    """Verify /analyze returns applied_loads and satisfies sum(R) + sum(F_ext) = 0."""
+    client = TestClient(app)
+    proj = EXAMPLE_PROJECTS["plant_l_bend"].model_dump(mode="json")
+    resp = client.post("/analyze", json={"project": proj, "solver": "linear"})
+    assert resp.status_code == 200
+    body = resp.json()
+    applied = body["applied_loads"]
+
+    for lc_id in ("LC_G", "LC_P", "LC_T", "LC_EQ", "LC_WH", "LC_SU"):
+        assert lc_id in applied
+
+    assert len(applied["LC_WH"]["nodal_loads"]) > 0
+    assert any(
+        el["load_kind"] == "thermal_strain" for el in applied["LC_SU"]["element_loads"]
+    )
+
+    for lc_id in ("LC_G", "LC_WH"):
+        tot_ext = applied[lc_id]["total_applied_force_n"]
+        reacs = body["results"]["load_case_results"][lc_id]["support_reactions"].values()
+        sum_fx = sum(r["fx"] for r in reacs)
+        sum_fy = sum(r["fy"] for r in reacs)
+        sum_fz = sum(r["fz"] for r in reacs)
+        assert sum_fx + tot_ext[0] == pytest.approx(0.0, abs=1e-2)
+        assert sum_fy + tot_ext[1] == pytest.approx(0.0, abs=1e-2)
+        assert sum_fz + tot_ext[2] == pytest.approx(0.0, abs=1e-2)

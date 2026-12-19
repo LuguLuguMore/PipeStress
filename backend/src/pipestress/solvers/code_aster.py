@@ -680,7 +680,23 @@ class CodeAsterGenerator:
             elif isinstance(lc, StartupShutdownLoadCase):
                 t_ref, t_op = startup_shutdown_temperatures(lc)
 
-            _append_chmat(lc_idx, t_op, t_ref, include_nl=use_nl)
+            has_thermal = abs(t_op - t_ref) > 1e-6
+            if isinstance(lc, GravityLoadCase):
+                has_mech = abs(lc.scale) > 1e-12
+            elif isinstance(lc, SeismicStaticLoadCase):
+                has_mech = math.sqrt(sum(a * a for a in lc.accel_g)) > 1e-12
+            elif isinstance(lc, PointLoadCase):
+                has_mech = any(
+                    math.hypot(*p.force) > 1e-12 or math.hypot(*p.moment) > 1e-12
+                    for p in lc.loads
+                )
+            elif isinstance(lc, WaterHammerLoadCase):
+                has_mech = bool(water_hammer_groups.get(lc.id))
+            else:
+                has_mech = False
+            lc_uses_nl = use_nl and (has_mech or has_thermal)
+
+            _append_chmat(lc_idx, t_op, t_ref, include_nl=lc_uses_nl)
 
             excit_entries = ["_F(CHARGE=bc_fix)"]
             if isinstance(lc, GravityLoadCase):
@@ -694,7 +710,7 @@ class CodeAsterGenerator:
                 )
                 excit_entries.append(
                     f"_F(CHARGE=load_{lc_idx}, FONC_MULT=ramp)"
-                    if use_nl
+                    if lc_uses_nl
                     else f"_F(CHARGE=load_{lc_idx})"
                 )
             elif isinstance(lc, SeismicStaticLoadCase):
@@ -709,7 +725,7 @@ class CodeAsterGenerator:
                     )
                     excit_entries.append(
                         f"_F(CHARGE=load_{lc_idx}, FONC_MULT=ramp)"
-                        if use_nl
+                        if lc_uses_nl
                         else f"_F(CHARGE=load_{lc_idx})"
                     )
             elif isinstance(lc, PointLoadCase) and lc.loads:
@@ -728,7 +744,7 @@ class CodeAsterGenerator:
                 lines.append(")")
                 excit_entries.append(
                     f"_F(CHARGE=load_{lc_idx}, FONC_MULT=ramp)"
-                    if use_nl
+                    if lc_uses_nl
                     else f"_F(CHARGE=load_{lc_idx})"
                 )
             elif isinstance(lc, WaterHammerLoadCase):
@@ -745,11 +761,11 @@ class CodeAsterGenerator:
                     lines.append(")")
                     excit_entries.append(
                         f"_F(CHARGE=load_{lc_idx}, FONC_MULT=ramp)"
-                        if use_nl
+                        if lc_uses_nl
                         else f"_F(CHARGE=load_{lc_idx})"
                     )
 
-            if use_nl:
+            if lc_uses_nl:
                 comp_entries = [
                     f"_F(GROUP_MA=({beam_tuple},), RELATION='ELAS')",
                 ]
@@ -823,8 +839,8 @@ class CodeAsterGenerator:
         lines = [
             "P actions make_etude",
             "P debug nodebug",
-            "P memjob 524288",
-            "P memory_limit 512.0",
+            "P memjob 1048576",
+            "P memory_limit 1024.0",
             "P mode interactif",
             "P ncpus 1",
             "P time_limit 300",

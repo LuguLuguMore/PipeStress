@@ -90,6 +90,29 @@ export interface LoadCase {
   radial_temp_gradient_k?: number;
 }
 
+export type SupportType =
+  | "FixedPoint"
+  | "Sliding"
+  | "Guide"
+  | "AxialStop"
+  | "SpringHanger"
+  | "ConstantHanger"
+  | "Snubber"
+  | "RodHanger";
+
+export interface SupportConfig {
+  id: string;
+  node_id?: string | null;
+  segment_id?: string | null;
+  s?: number | null;
+  source?: "from_model" | "generated";
+  locked?: boolean;
+  support_type: SupportType;
+  restraints: DofRestraints;
+  friction_mu?: number;
+  allowable_force_n?: [number, number, number] | null;
+}
+
 export interface PipingProject {
   id: string;
   name: string;
@@ -99,7 +122,7 @@ export interface PipingProject {
   gravity: [number, number, number];
   nodes: PipingNode[];
   segments: PipingSegment[];
-  supports: Record<string, unknown>[];
+  supports: SupportConfig[];
   load_cases: LoadCase[];
   load_combinations?: Record<string, unknown>[];
 }
@@ -119,6 +142,35 @@ export type ResultField =
   | "bending"
   | "axial"
   | "neutral";
+
+export type ForceDisplayMode = "applied" | "reactions" | "both" | "none";
+
+export interface AppliedNodalLoadDTO {
+  node_id: string;
+  coords: [number, number, number];
+  force_n: [number, number, number];
+  moment_nm: [number, number, number];
+  label: string;
+}
+
+export interface AppliedElementLoadDTO {
+  element_id: string;
+  midpoint: [number, number, number];
+  tangent: [number, number, number];
+  load_kind: "distributed_force" | "thermal_strain" | "internal_pressure";
+  vector_n_per_m: [number, number, number];
+  scalar_value: number;
+  label: string;
+}
+
+export interface AppliedLoadCaseDTO {
+  load_case_id: string;
+  kind: string;
+  summary: string;
+  nodal_loads: AppliedNodalLoadDTO[];
+  element_loads: AppliedElementLoadDTO[];
+  total_applied_force_n: [number, number, number];
+}
 
 export interface MeshNodeDTO {
   id: string;
@@ -287,4 +339,5 @@ export interface AnalysisResponse {
   code_check: CodeCheckReport;
   element_fields: Record<string, Record<string, ElementFieldDTO>>;
   field_summaries: Record<string, LoadCaseFieldSummaryDTO>;
+  applied_loads?: Record<string, AppliedLoadCaseDTO>;
 }

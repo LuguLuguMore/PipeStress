@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -29,8 +31,30 @@ from pipestress.codes.common import (
     pressure_axial_stress_pa,
 )
 from pipestress.meshing import FEMesh, generate_mesh
-from pipestress.model import BendSegment, DofRestraints, PipingProject, ResultSet
+from pipestress.model import (
+    BendSegment,
+    DofRestraints,
+    GravityLoadCase,
+    PipingProject,
+    PointLoadCase,
+    PressureLoadCase,
+    ResultSet,
+    SeismicSpectrumLoadCase,
+    SeismicStaticLoadCase,
+    StartupShutdownLoadCase,
+    ThermalLoadCase,
+    WaterHammerLoadCase,
+)
+from pipestress.reporting import (
+    ReportMetadata,
+    render_html_report,
+    render_markdown_report,
+)
 from pipestress.solvers import CodeAsterSolver, LinearBeamSolver
+from pipestress.solvers.transient_loads import (
+    compute_water_hammer_nodal_forces,
+    startup_shutdown_temperatures,
+)
 
 from .examples import ExampleProjectSummary, get_example_projects
 
@@ -110,12 +134,40 @@ class LoadCaseFieldSummaryDTO(BaseModel):
     max_support_force_kn: float
 
 
+class AppliedNodalLoadDTO(BaseModel):
+    node_id: str
+    coords: tuple[float, float, float]
+    force_n: tuple[float, float, float]
+    moment_nm: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    label: str = ""
+
+
+class AppliedElementLoadDTO(BaseModel):
+    element_id: str
+    midpoint: tuple[float, float, float]
+    tangent: tuple[float, float, float]
+    load_kind: Literal["distributed_force", "thermal_strain", "internal_pressure"]
+    vector_n_per_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    scalar_value: float = 0.0
+    label: str = ""
+
+
+class AppliedLoadCaseDTO(BaseModel):
+    load_case_id: str
+    kind: str
+    summary: str
+    nodal_loads: list[AppliedNodalLoadDTO] = Field(default_factory=list)
+    element_loads: list[AppliedElementLoadDTO] = Field(default_factory=list)
+    total_applied_force_n: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+
 class AnalysisResponse(BaseModel):
     mesh: MeshGeometryDTO
     results: ResultSet
     code_check: CodeCheckReport
     element_fields: dict[str, dict[str, ElementFieldDTO]] = Field(default_factory=dict)
     field_summaries: dict[str, LoadCaseFieldSummaryDTO] = Field(default_factory=dict)
+    applied_loads: dict[str, AppliedLoadCaseDTO] = Field(default_factory=dict)
 
 
 def _compute_element_fields(
@@ -209,6 +261,242 @@ def _compute_element_fields(
         )
 
     return all_fields, all_summaries
+
+
+_G_STD = 9.80665
+
+
+def _compute_applied_loads(
+    project: PipingProject,
+    mesh: FEMesh,
+) -> dict[str, AppliedLoadCaseDTO]:
+    """Build explicit per-load-case applied load vectors for 3D visualization and equilibrium."""
+    out: dict[str, AppliedLoadCaseDTO] = {}
+    node_by_idx = mesh.nodes
+
+    for lc in project.load_cases:
+        nodal_loads: list[AppliedNodalLoadDTO] = []
+        element_loads: list[AppliedElementLoadDTO] = []
+        tot_fx = 0.0
+        tot_fy = 0.0
+        tot_fz = 0.0
+        summary = lc.name
+
+        if isinstance(lc, GravityLoadCase):
+            gx, gy, gz = (c * lc.scale for c in project.gravity)
+            for elem in mesh.elements:
+                m_lin = 0.0
+                if lc.include_pipe:
+                    m_lin += elem.pipe_mass_per_length_kg_m
+                if lc.include_fluid:
+                    m_lin += elem.fluid_mass_per_length_kg_m
+                if lc.include_insulation:
+                    m_lin += elem.insulation_mass_per_length_kg_m
+                qx, qy, qz = m_lin * gx, m_lin * gy, m_lin * gz
+                p_i = node_by_idx[elem.node_i].coords
+                p_j = node_by_idx[elem.node_j].coords
+                dx, dy, dz = p_j[0] - p_i[0], p_j[1] - p_i[1], p_j[2] - p_i[2]
+                length = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+                mid = (0.5 * (p_i[0] + p_j[0]), 0.5 * (p_i[1] + p_j[1]), 0.5 * (p_i[2] + p_j[2]))
+                tan = (dx / length, dy / length, dz / length)
+                q_mag = math.sqrt(qx * qx + qy * qy + qz * qz)
+                element_loads.append(
+                    AppliedElementLoadDTO(
+                        element_id=elem.id,
+                        midpoint=mid,
+                        tangent=tan,
+                        load_kind="distributed_force",
+                        vector_n_per_m=(qx, qy, qz),
+                        scalar_value=q_mag,
+                        label=f"q = {q_mag / 1e3:.2f} kN/m",
+                    )
+                )
+                tot_fx += qx * elem.length + elem.extra_point_mass_kg * gx
+                tot_fy += qy * elem.length + elem.extra_point_mass_kg * gy
+                tot_fz += qz * elem.length + elem.extra_point_mass_kg * gz
+            tot_mag = math.sqrt(tot_fx * tot_fx + tot_fy * tot_fy + tot_fz * tot_fz)
+            summary = f"Eigengewicht (Faktor {lc.scale:.2f}): ΣF = {tot_mag / 1e3:.2f} kN"
+
+        elif isinstance(lc, SeismicStaticLoadCase):
+            ax, ay, az = (a * _G_STD for a in lc.accel_g)
+            for elem in mesh.elements:
+                m_lin = elem.mass_per_length_kg_m
+                qx, qy, qz = m_lin * ax, m_lin * ay, m_lin * az
+                p_i = node_by_idx[elem.node_i].coords
+                p_j = node_by_idx[elem.node_j].coords
+                dx, dy, dz = p_j[0] - p_i[0], p_j[1] - p_i[1], p_j[2] - p_i[2]
+                length = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+                mid = (0.5 * (p_i[0] + p_j[0]), 0.5 * (p_i[1] + p_j[1]), 0.5 * (p_i[2] + p_j[2]))
+                tan = (dx / length, dy / length, dz / length)
+                q_mag = math.sqrt(qx * qx + qy * qy + qz * qz)
+                element_loads.append(
+                    AppliedElementLoadDTO(
+                        element_id=elem.id,
+                        midpoint=mid,
+                        tangent=tan,
+                        load_kind="distributed_force",
+                        vector_n_per_m=(qx, qy, qz),
+                        scalar_value=q_mag,
+                        label=f"q_EQ = {q_mag / 1e3:.2f} kN/m",
+                    )
+                )
+                tot_fx += qx * elem.length + elem.extra_point_mass_kg * ax
+                tot_fy += qy * elem.length + elem.extra_point_mass_kg * ay
+                tot_fz += qz * elem.length + elem.extra_point_mass_kg * az
+            tot_mag = math.sqrt(tot_fx * tot_fx + tot_fy * tot_fy + tot_fz * tot_fz)
+            summary = (
+                f"Erdbeben statisch ({lc.accel_g[0]:.2f} / {lc.accel_g[1]:.2f} / "
+                f"{lc.accel_g[2]:.2f} g): ΣF = {tot_mag / 1e3:.2f} kN"
+            )
+
+        elif isinstance(lc, SeismicSpectrumLoadCase):
+            a_rep = lc.a_g_mps2 / lc.behavior_q
+            ax, ay, az = (d * a_rep for d in lc.directions)
+            for elem in mesh.elements:
+                m_lin = elem.mass_per_length_kg_m
+                qx, qy, qz = m_lin * ax, m_lin * ay, m_lin * az
+                p_i = node_by_idx[elem.node_i].coords
+                p_j = node_by_idx[elem.node_j].coords
+                dx, dy, dz = p_j[0] - p_i[0], p_j[1] - p_i[1], p_j[2] - p_i[2]
+                length = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+                mid = (0.5 * (p_i[0] + p_j[0]), 0.5 * (p_i[1] + p_j[1]), 0.5 * (p_i[2] + p_j[2]))
+                tan = (dx / length, dy / length, dz / length)
+                q_mag = math.sqrt(qx * qx + qy * qy + qz * qz)
+                element_loads.append(
+                    AppliedElementLoadDTO(
+                        element_id=elem.id,
+                        midpoint=mid,
+                        tangent=tan,
+                        load_kind="distributed_force",
+                        vector_n_per_m=(qx, qy, qz),
+                        scalar_value=q_mag,
+                        label=f"±q_S ≈ {q_mag / 1e3:.2f} kN/m",
+                    )
+                )
+                tot_fx += qx * elem.length + elem.extra_point_mass_kg * ax
+                tot_fy += qy * elem.length + elem.extra_point_mass_kg * ay
+                tot_fz += qz * elem.length + elem.extra_point_mass_kg * az
+            summary = (
+                f"EC8 Antwortspektrum ({lc.combination_rule}, Boden {lc.soil_class}, "
+                f"a_g={lc.a_g_mps2:.2f} m/s², q={lc.behavior_q:.2f}) — ± Hüllkurve"
+            )
+
+        elif isinstance(lc, (ThermalLoadCase, StartupShutdownLoadCase)):
+            if isinstance(lc, ThermalLoadCase):
+                t_ref = (
+                    lc.ref_temperature_c
+                    if lc.ref_temperature_c is not None
+                    else project.ref_temperature_c
+                )
+                t_op = lc.operating_temperature_c
+                summary = (
+                    f"Thermische Dehnung: {t_ref:.0f} → {t_op:.0f} °C "
+                    f"(ΔT = {t_op - t_ref:+.0f} K)"
+                )
+            else:
+                t_ref, t_op = startup_shutdown_temperatures(lc)
+                mode_lbl = {
+                    "startup": "Anfahren",
+                    "shutdown": "Abfahren",
+                    "cycle": "Zyklus",
+                }[lc.mode]
+                summary = (
+                    f"{mode_lbl}: {t_ref:.0f} → {t_op:.0f} °C (ΔT = {t_op - t_ref:+.0f} K, "
+                    f"N = {lc.n_cycles})"
+                )
+            dt = t_op - t_ref
+            for elem in mesh.elements:
+                p_i = node_by_idx[elem.node_i].coords
+                p_j = node_by_idx[elem.node_j].coords
+                dx, dy, dz = p_j[0] - p_i[0], p_j[1] - p_i[1], p_j[2] - p_i[2]
+                length = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+                mid = (0.5 * (p_i[0] + p_j[0]), 0.5 * (p_i[1] + p_j[1]), 0.5 * (p_i[2] + p_j[2]))
+                tan = (dx / length, dy / length, dz / length)
+                element_loads.append(
+                    AppliedElementLoadDTO(
+                        element_id=elem.id,
+                        midpoint=mid,
+                        tangent=tan,
+                        load_kind="thermal_strain",
+                        scalar_value=dt,
+                        label=f"ΔT = {dt:+.0f} K",
+                    )
+                )
+
+        elif isinstance(lc, WaterHammerLoadCase):
+            wh_forces = compute_water_hammer_nodal_forces(project, mesh, _catalog, lc)
+            for n_idx, f_vec in sorted(wh_forces.items()):
+                fx, fy, fz = float(f_vec[0]), float(f_vec[1]), float(f_vec[2])
+                f_mag = math.sqrt(fx * fx + fy * fy + fz * fz)
+                node = node_by_idx[n_idx]
+                nodal_loads.append(
+                    AppliedNodalLoadDTO(
+                        node_id=node.id,
+                        coords=node.coords,
+                        force_n=(fx, fy, fz),
+                        label=f"Druckstoß {f_mag / 1e3:.2f} kN",
+                    )
+                )
+                tot_fx += fx
+                tot_fy += fy
+                tot_fz += fz
+            tot_mag = math.sqrt(tot_fx * tot_fx + tot_fy * tot_fy + tot_fz * tot_fz)
+            summary = (
+                f"Druckstoß (DAF {lc.daf:.2f}): {len(nodal_loads)} Knotenkräfte, "
+                f"ΣF = {tot_mag / 1e3:.2f} kN"
+            )
+
+        elif isinstance(lc, PointLoadCase):
+            for p_load in lc.loads:
+                n_idx = mesh.source_node_to_mesh_index[p_load.node_id]
+                node = node_by_idx[n_idx]
+                fx, fy, fz = p_load.force
+                f_mag = math.sqrt(fx * fx + fy * fy + fz * fz)
+                nodal_loads.append(
+                    AppliedNodalLoadDTO(
+                        node_id=node.id,
+                        coords=node.coords,
+                        force_n=p_load.force,
+                        moment_nm=p_load.moment,
+                        label=f"Punktlast {f_mag / 1e3:.2f} kN",
+                    )
+                )
+                tot_fx += fx
+                tot_fy += fy
+                tot_fz += fz
+            tot_mag = math.sqrt(tot_fx * tot_fx + tot_fy * tot_fy + tot_fz * tot_fz)
+            summary = f"Einzellasten ({len(nodal_loads)} Knoten): ΣF = {tot_mag / 1e3:.2f} kN"
+
+        elif isinstance(lc, PressureLoadCase):
+            p_bar = lc.internal_pressure_pa / 1e5
+            for elem in mesh.elements:
+                p_i = node_by_idx[elem.node_i].coords
+                p_j = node_by_idx[elem.node_j].coords
+                dx, dy, dz = p_j[0] - p_i[0], p_j[1] - p_i[1], p_j[2] - p_i[2]
+                length = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+                mid = (0.5 * (p_i[0] + p_j[0]), 0.5 * (p_i[1] + p_j[1]), 0.5 * (p_i[2] + p_j[2]))
+                tan = (dx / length, dy / length, dz / length)
+                element_loads.append(
+                    AppliedElementLoadDTO(
+                        element_id=elem.id,
+                        midpoint=mid,
+                        tangent=tan,
+                        load_kind="internal_pressure",
+                        scalar_value=p_bar,
+                        label=f"p_i = {p_bar:.1f} bar",
+                    )
+                )
+            summary = f"Innendruck p_i = {p_bar:.1f} bar (radial / Normnachweis)"
+
+        out[lc.id] = AppliedLoadCaseDTO(
+            load_case_id=lc.id,
+            kind=lc.kind,
+            summary=summary,
+            nodal_loads=nodal_loads,
+            element_loads=element_loads,
+            total_applied_force_n=(tot_fx, tot_fy, tot_fz),
+        )
+    return out
 
 
 def _build_mesh_geometry_dto(project: PipingProject, mesh: FEMesh) -> MeshGeometryDTO:
@@ -345,12 +633,101 @@ def analyze_project(request: SolveRequest) -> AnalysisResponse:
     element_fields, field_summaries = _compute_element_fields(
         request.project, mesh, results, code_check
     )
+    applied_loads = _compute_applied_loads(request.project, mesh)
     return AnalysisResponse(
         mesh=mesh_dto,
         results=results,
         code_check=code_check,
         element_fields=element_fields,
         field_summaries=field_summaries,
+        applied_loads=applied_loads,
+    )
+
+
+class ReportRequest(BaseModel):
+    """Request payload for generating a calculation report (HTML/PDF-print or Markdown)."""
+
+    project: PipingProject
+    solver: Literal["linear", "code_aster"] = "linear"
+    format: Literal["html", "markdown"] = "html"
+    max_element_length: float = Field(default=0.5, gt=0.0)
+    bend_subdivisions: int = Field(default=8, ge=1)
+    bolt_spacing_mm: float = Field(default=160.0, ge=40.0, le=1000.0)
+    project_number: str = ""
+    author: str = ""
+    results: ResultSet | None = None
+    code_check: CodeCheckReport | None = None
+
+
+@app.post("/report")
+def generate_report(request: ReportRequest) -> Response:
+    """Generate a self-contained HTML (A4 print/PDF) or Markdown engineering report."""
+    try:
+        mesh = generate_mesh(
+            request.project,
+            _catalog,
+            max_element_length=request.max_element_length,
+            bend_subdivisions=request.bend_subdivisions,
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if request.results is not None:
+        results = request.results
+    else:
+        solve_req = SolveRequest(
+            project=request.project,
+            solver=request.solver,
+            max_element_length=request.max_element_length,
+            bend_subdivisions=request.bend_subdivisions,
+        )
+        results = _run_solver(solve_req, mesh)
+
+    code_check = (
+        request.code_check
+        if request.code_check is not None
+        else evaluate_code_check(request.project, mesh, results, _catalog)
+    )
+    _, field_summaries = _compute_element_fields(request.project, mesh, results, code_check)
+    applied_loads = _compute_applied_loads(request.project, mesh)
+    meta = ReportMetadata(
+        project_number=request.project_number,
+        author=request.author,
+        bolt_spacing_mm=request.bolt_spacing_mm,
+    )
+
+    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", request.project.id) or "pipestress"
+    if request.format == "markdown":
+        content = render_markdown_report(
+            request.project,
+            mesh,
+            results,
+            code_check,
+            _catalog,
+            applied_loads,
+            field_summaries,
+            meta,
+        )
+        return Response(
+            content=content,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'inline; filename="{safe_id}_bericht.md"'},
+        )
+
+    content = render_html_report(
+        request.project,
+        mesh,
+        results,
+        code_check,
+        _catalog,
+        applied_loads,
+        field_summaries,
+        meta,
+    )
+    return Response(
+        content=content,
+        media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": f'inline; filename="{safe_id}_bericht.html"'},
     )
 
 
