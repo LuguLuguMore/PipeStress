@@ -1,0 +1,22 @@
+# Thermal pipe insulations (SI units: m, kg/m3, kg/m2)
+insulations:
+  - id: mineral_wool_60
+    name: Mineral Wool 60 mm with sheet metal cladding
+    thickness_m: 0.060
+    density_kg_m3: 100.0
+    cladding_mass_kg_m2: 6.3
+  - id: mineral_wool_100
+    name: Mineral Wool 100 mm with sheet metal cladding
+    thickness_m: 0.100
+    density_kg_m3: 100.0
+    cladding_mass_kg_m2: 6.3
+  - id: pur_kmr
+    name: PUR foam (district heating KMR)
+    thickness_m: 0.045
+    density_kg_m3: 70.0
+    cladding_mass_kg_m2: 3.0
+  - id: elastomer_25
+    name: Elastomeric foam 25 mm (chilled water)
+    thickness_m: 0.025
+    density_kg_m3: 55.0
+    cladding_mass_kg_m2: 0.0

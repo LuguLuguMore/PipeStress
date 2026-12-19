@@ -1,0 +1,20 @@
+# Soil profiles for buried district heating pipelines (EN 13941, SI units)
+soil_profiles:
+  - id: sand_medium
+    name: Medium dense sand
+    unit_weight_n_m3: 18500.0
+    friction_angle_deg: 32.5
+    friction_mu: 0.45
+    subgrade_modulus_pa_m: 3.0e7
+  - id: gravel_dense
+    name: Dense gravel
+    unit_weight_n_m3: 20500.0
+    friction_angle_deg: 37.5
+    friction_mu: 0.55
+    subgrade_modulus_pa_m: 6.0e7
+  - id: clay_stiff
+    name: Stiff clay
+    unit_weight_n_m3: 19500.0
+    friction_angle_deg: 22.0
+    friction_mu: 0.35
+    subgrade_modulus_pa_m: 1.5e7

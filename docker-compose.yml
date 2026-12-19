@@ -1,0 +1,39 @@
+services:
+  aster-worker:
+    build:
+      context: .
+      dockerfile: docker/aster-worker.Dockerfile
+    ports:
+      - "8100:8100"
+    volumes:
+      - ./data/jobs:/data/jobs
+    environment:
+      - ASTER_JOB_DIR=/data/jobs
+      - ASTER_WORKER_PORT=8100
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data/jobs:/data/jobs
+    environment:
+      - ASTER_JOB_DIR=/data/jobs
+      - ASTER_WORKER_URL=http://aster-worker:8100
+    depends_on:
+      - aster-worker
+
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host"
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+    environment:
+      - VITE_API_URL=http://localhost:8000
+    depends_on:
+      - api

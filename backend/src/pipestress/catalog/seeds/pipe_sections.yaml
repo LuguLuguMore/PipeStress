@@ -1,0 +1,247 @@
+# Standard pipe cross-sections (SI units: meters)
+# Sources: EN 10220, EN 253 (district heating KMR), EN 1057 (copper), EN 10312 (stainless)
+sections:
+  # EN 10220 Steel Pipes
+  - id: EN10220_DN25
+    standard: EN 10220
+    nominal_size: DN25
+    domain: plant
+    outer_diameter_m: 0.0337
+    wall_thickness_m: 0.0026
+  - id: EN10220_DN40
+    standard: EN 10220
+    nominal_size: DN40
+    domain: plant
+    outer_diameter_m: 0.0483
+    wall_thickness_m: 0.0026
+  - id: EN10220_DN50
+    standard: EN 10220
+    nominal_size: DN50
+    domain: plant
+    outer_diameter_m: 0.0603
+    wall_thickness_m: 0.0029
+  - id: EN10220_DN65
+    standard: EN 10220
+    nominal_size: DN65
+    domain: plant
+    outer_diameter_m: 0.0761
+    wall_thickness_m: 0.0029
+  - id: EN10220_DN80
+    standard: EN 10220
+    nominal_size: DN80
+    domain: plant
+    outer_diameter_m: 0.0889
+    wall_thickness_m: 0.0032
+  - id: EN10220_DN100
+    standard: EN 10220
+    nominal_size: DN100
+    domain: plant
+    outer_diameter_m: 0.1143
+    wall_thickness_m: 0.0036
+  - id: EN10220_DN125
+    standard: EN 10220
+    nominal_size: DN125
+    domain: plant
+    outer_diameter_m: 0.1397
+    wall_thickness_m: 0.0040
+  - id: EN10220_DN150
+    standard: EN 10220
+    nominal_size: DN150
+    domain: plant
+    outer_diameter_m: 0.1683
+    wall_thickness_m: 0.0045
+  - id: EN10220_DN200
+    standard: EN 10220
+    nominal_size: DN200
+    domain: plant
+    outer_diameter_m: 0.2191
+    wall_thickness_m: 0.0063
+  - id: EN10220_DN250
+    standard: EN 10220
+    nominal_size: DN250
+    domain: plant
+    outer_diameter_m: 0.2730
+    wall_thickness_m: 0.0063
+  - id: EN10220_DN300
+    standard: EN 10220
+    nominal_size: DN300
+    domain: plant
+    outer_diameter_m: 0.3239
+    wall_thickness_m: 0.0071
+  - id: EN10220_DN400
+    standard: EN 10220
+    nominal_size: DN400
+    domain: plant
+    outer_diameter_m: 0.4064
+    wall_thickness_m: 0.0088
+
+  # EN 253 Fernwärme KMR (Series 1)
+  - id: KMR_DN50_S1
+    standard: EN 253
+    nominal_size: DN50
+    domain: district_heating
+    outer_diameter_m: 0.0603
+    wall_thickness_m: 0.0029
+    casing_outer_diameter_m: 0.125
+  - id: KMR_DN80_S1
+    standard: EN 253
+    nominal_size: DN80
+    domain: district_heating
+    outer_diameter_m: 0.0889
+    wall_thickness_m: 0.0032
+    casing_outer_diameter_m: 0.160
+  - id: KMR_DN100_S1
+    standard: EN 253
+    nominal_size: DN100
+    domain: district_heating
+    outer_diameter_m: 0.1143
+    wall_thickness_m: 0.0036
+    casing_outer_diameter_m: 0.200
+  - id: KMR_DN150_S1
+    standard: EN 253
+    nominal_size: DN150
+    domain: district_heating
+    outer_diameter_m: 0.1683
+    wall_thickness_m: 0.0045
+    casing_outer_diameter_m: 0.250
+  - id: KMR_DN200_S1
+    standard: EN 253
+    nominal_size: DN200
+    domain: district_heating
+    outer_diameter_m: 0.2191
+    wall_thickness_m: 0.0045
+    casing_outer_diameter_m: 0.315
+
+  # EN 12201 / DIN 8074 PE100 SDR 11 (Kalte Fernwärme / Anergie)
+  - id: PE100_SDR11_d63
+    standard: EN 12201
+    nominal_size: d63 SDR11
+    domain: district_heating
+    outer_diameter_m: 0.063
+    wall_thickness_m: 0.0058
+  - id: PE100_SDR11_d90
+    standard: EN 12201
+    nominal_size: d90 SDR11
+    domain: district_heating
+    outer_diameter_m: 0.090
+    wall_thickness_m: 0.0082
+  - id: PE100_SDR11_d110
+    standard: EN 12201
+    nominal_size: d110 SDR11
+    domain: district_heating
+    outer_diameter_m: 0.110
+    wall_thickness_m: 0.0100
+  - id: PE100_SDR11_d160
+    standard: EN 12201
+    nominal_size: d160 SDR11
+    domain: district_heating
+    outer_diameter_m: 0.160
+    wall_thickness_m: 0.0146
+  - id: PE100_SDR11_d200
+    standard: EN 12201
+    nominal_size: d200 SDR11
+    domain: district_heating
+    outer_diameter_m: 0.200
+    wall_thickness_m: 0.0182
+  - id: PE100_SDR11_d250
+    standard: EN 12201
+    nominal_size: d250 SDR11
+    domain: district_heating
+    outer_diameter_m: 0.250
+    wall_thickness_m: 0.0227
+  - id: PE100_SDR11_d315
+    standard: EN 12201
+    nominal_size: d315 SDR11
+    domain: district_heating
+    outer_diameter_m: 0.315
+    wall_thickness_m: 0.0286
+  - id: PE100_SDR11_d400
+    standard: EN 12201
+    nominal_size: d400 SDR11
+    domain: district_heating
+    outer_diameter_m: 0.400
+    wall_thickness_m: 0.0363
+
+  # EN 12201 / DIN 8074 PE100 SDR 17 (Kalte Fernwärme / Anergie)
+  - id: PE100_SDR17_d63
+    standard: EN 12201
+    nominal_size: d63 SDR17
+    domain: district_heating
+    outer_diameter_m: 0.063
+    wall_thickness_m: 0.0038
+  - id: PE100_SDR17_d90
+    standard: EN 12201
+    nominal_size: d90 SDR17
+    domain: district_heating
+    outer_diameter_m: 0.090
+    wall_thickness_m: 0.0054
+  - id: PE100_SDR17_d110
+    standard: EN 12201
+    nominal_size: d110 SDR17
+    domain: district_heating
+    outer_diameter_m: 0.110
+    wall_thickness_m: 0.0066
+  - id: PE100_SDR17_d160
+    standard: EN 12201
+    nominal_size: d160 SDR17
+    domain: district_heating
+    outer_diameter_m: 0.160
+    wall_thickness_m: 0.0095
+  - id: PE100_SDR17_d200
+    standard: EN 12201
+    nominal_size: d200 SDR17
+    domain: district_heating
+    outer_diameter_m: 0.200
+    wall_thickness_m: 0.0119
+  - id: PE100_SDR17_d250
+    standard: EN 12201
+    nominal_size: d250 SDR17
+    domain: district_heating
+    outer_diameter_m: 0.250
+    wall_thickness_m: 0.0148
+  - id: PE100_SDR17_d315
+    standard: EN 12201
+    nominal_size: d315 SDR17
+    domain: district_heating
+    outer_diameter_m: 0.315
+    wall_thickness_m: 0.0187
+  - id: PE100_SDR17_d400
+    standard: EN 12201
+    nominal_size: d400 SDR17
+    domain: district_heating
+    outer_diameter_m: 0.400
+    wall_thickness_m: 0.0237
+
+  # TGA starter sections (EN 1057 copper, EN 10312 stainless)
+  - id: CU_28x1.5
+    standard: EN 1057
+    nominal_size: 28x1.5
+    domain: hvac
+    outer_diameter_m: 0.028
+    wall_thickness_m: 0.0015
+  - id: CU_42x1.5
+    standard: EN 1057
+    nominal_size: 42x1.5
+    domain: hvac
+    outer_diameter_m: 0.042
+    wall_thickness_m: 0.0015
+  - id: CU_54x2.0
+    standard: EN 1057
+    nominal_size: 54x2.0
+    domain: hvac
+    outer_diameter_m: 0.054
+    wall_thickness_m: 0.0020
+  - id: INOX_DN50
+    standard: EN 10312
+    nominal_size: DN50
+    domain: hvac
+    outer_diameter_m: 0.054
+    wall_thickness_m: 0.0015
+
+  # NUREG/CR-1677 / code_aster SSLL101A Hovgaard 3D bend benchmark
+  - id: HOVGAARD_7IN
+    standard: NUREG/CR-1677 (Hovgaard)
+    nominal_size: 7.288 in
+    domain: plant
+    outer_diameter_m: 0.185115
+    wall_thickness_m: 0.0061214

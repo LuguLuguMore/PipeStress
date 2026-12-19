@@ -1,0 +1,203 @@
+"""Unit and API tests for the piping design code verification engine."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pipestress.api import app
+from pipestress.api.examples import EXAMPLE_PROJECTS
+from pipestress.catalog import CatalogStore
+from pipestress.codes import (
+    compute_ec8_seismic_accel_g,
+    evaluate_code_check,
+)
+from pipestress.meshing import generate_mesh
+from pipestress.model import (
+    GravityLoadCase,
+    Node,
+    PipingProject,
+    PressureLoadCase,
+    StraightPipeSegment,
+    Support,
+    ThermalLoadCase,
+)
+from pipestress.solvers import LinearBeamSolver
+
+CATALOG = CatalogStore.default()
+SOLVER = LinearBeamSolver()
+
+
+def test_all_examples_solve_and_pass_code_check() -> None:
+    assert set(EXAMPLE_PROJECTS.keys()) == {
+        "plant_l_bend",
+        "benchmark_hovgaard_3d",
+        "anergie_pe100",
+        "district_heating_kmr",
+        "hvac_seismic",
+        "plant_nonlinear_liftoff",
+    }
+    for proj_id, project in EXAMPLE_PROJECTS.items():
+        mesh = generate_mesh(project, CATALOG, max_element_length=0.5, bend_subdivisions=8)
+        results = SOLVER.solve(project, mesh, CATALOG)
+        report = evaluate_code_check(project, mesh, results, CATALOG)
+        assert report.design_code == project.design_code
+        assert report.project_id == proj_id
+        assert len(report.element_checks) > 0
+        assert report.max_utilization > 0.0
+        if proj_id != "benchmark_hovgaard_3d":
+            assert report.overall_status == "PASS", (
+                f"Example {proj_id} unexpectedly failed: "
+                f"{report.governing_check} @ {report.governing_element_id} = "
+                f"{report.max_utilization:.3f}"
+            )
+
+
+def test_en13480_closed_form_allowable_range() -> None:
+    """Verify EN 13480-3 Eq. 12.3.4-1 expansion allowable f_A = 1.25 * f_c + 0.25 * f_h."""
+    project = EXAMPLE_PROJECTS["plant_l_bend"]
+    mesh = generate_mesh(project, CATALOG, max_element_length=0.5, bend_subdivisions=8)
+    results = SOLVER.solve(project, mesh, CATALOG)
+    report = evaluate_code_check(project, mesh, results, CATALOG)
+
+    mat = CATALOG.get_material("P235GH")
+    f_c = mat.f_allow_at(20.0)
+    f_h = mat.f_allow_at(200.0)
+    # plant_l_bend includes StartupShutdownLoadCase with N=15000 => f_cyc = 0.8 (Tab. 12.1.3-1)
+    expected_fa = 0.8 * (1.25 * f_c + 0.25 * f_h)
+
+    exp_checks = [c for c in report.element_checks if c.check_name == "expansion"]
+    assert len(exp_checks) == len(mesh.elements)
+    for c in exp_checks:
+        assert c.allowable_pa == pytest.approx(expected_fa, rel=1e-9)
+        assert c.utilization == pytest.approx(c.stress_pa / expected_fa, rel=1e-9)
+
+    assert "sustained" in report.summary_by_category
+    assert "occasional" in report.summary_by_category
+    assert "expansion" in report.summary_by_category
+    assert "combined" in report.summary_by_category
+
+
+def test_en13941_von_mises_checks_present() -> None:
+    project = EXAMPLE_PROJECTS["district_heating_kmr"]
+    mesh = generate_mesh(project, CATALOG, max_element_length=0.5, bend_subdivisions=8)
+    results = SOLVER.solve(project, mesh, CATALOG)
+    report = evaluate_code_check(project, mesh, results, CATALOG)
+
+    assert "primary" in report.summary_by_category
+    assert "operating" in report.summary_by_category
+    op_checks = [c for c in report.element_checks if c.check_name == "operating"]
+    mat = CATALOG.get_material("P235GH")
+    f_h = mat.f_allow_at(110.0)
+    # district_heating_kmr includes StartupShutdownLoadCase with N=10000 => f_cyc = 0.9
+    assert op_checks[0].allowable_pa == pytest.approx(2.0 * 0.9 * f_h, rel=1e-9)
+
+
+def test_en12201_pe100_sdr_detection_overload_and_creep_modulus() -> None:
+    def _build(section_id: str, material_id: str, pressure_pa: float) -> PipingProject:
+        return PipingProject(
+            id=f"pe_{section_id}_{material_id}",
+            name="PE100 test",
+            domain="district_heating",
+            design_code="EN12201_PE100",
+            ref_temperature_c=20.0,
+            nodes=[Node(id="N1", coords=(0.0, 0.0, 0.0)), Node(id="N2", coords=(6.0, 0.0, 0.0))],
+            segments=[
+                StraightPipeSegment(
+                    id="S1",
+                    start_node_id="N1",
+                    end_node_id="N2",
+                    section_id=section_id,
+                    material_id=material_id,
+                    fluid_id="brine_glycol_25",
+                )
+            ],
+            supports=[Support.fixed_point("FIX1", "N1"), Support.fixed_point("FIX2", "N2")],
+            load_cases=[
+                GravityLoadCase(id="LC_G", name="G"),
+                PressureLoadCase(id="LC_P", name="P", internal_pressure_pa=pressure_pa),
+                ThermalLoadCase(id="LC_T", name="T", operating_temperature_c=5.0),
+            ],
+        )
+
+    # SDR 11 normal pressure with long-term creep modulus -> PASS and notes detected
+    p_lt = _build("PE100_SDR11_d160", "PE100_LONGTERM", 6.0e5)
+    m_lt = generate_mesh(p_lt, CATALOG, max_element_length=1.0)
+    r_lt = SOLVER.solve(p_lt, m_lt, CATALOG)
+    rep_lt = evaluate_code_check(p_lt, m_lt, r_lt, CATALOG)
+    assert rep_lt.overall_status == "PASS"
+    assert any("SDR 11" in note for note in rep_lt.notes)
+    assert any("PE100_LONGTERM" in note for note in rep_lt.notes)
+
+    # Same geometry with short-term modulus -> higher thermal axial stress
+    p_st = _build("PE100_SDR11_d160", "PE100", 6.0e5)
+    m_st = generate_mesh(p_st, CATALOG, max_element_length=1.0)
+    r_st = SOLVER.solve(p_st, m_st, CATALOG)
+    rep_st = evaluate_code_check(p_st, m_st, r_st, CATALOG)
+    assert rep_st.summary_by_category["operating_pe100"] > rep_lt.summary_by_category[
+        "operating_pe100"
+    ]
+
+    # SDR 17 with excessive internal pressure (25 bar) -> FAIL
+    p_fail = _build("PE100_SDR17_d160", "PE100_LONGTERM", 25.0e5)
+    m_fail = generate_mesh(p_fail, CATALOG, max_element_length=1.0)
+    r_fail = SOLVER.solve(p_fail, m_fail, CATALOG)
+    rep_fail = evaluate_code_check(p_fail, m_fail, r_fail, CATALOG)
+    assert rep_fail.overall_status == "FAIL"
+    assert rep_fail.summary_by_category["hoop_pressure"] > 1.0
+    assert any("SDR 17" in note for note in rep_fail.notes)
+
+
+def test_ec8_seismic_helper_and_support_overload() -> None:
+    # EN 1998-1 §4.3.5.2 hand calculation:
+    # a_g = 1.96133 (alpha = 0.2), S = 1.0, z/H = 1.0, T_a/T_1 = 0.0, gamma_a = 1.0, q_a = 2.0
+    # S_a = 0.2 * 1.0 * (3 * 2 / 2 - 0.5) = 0.2 * 2.5 = 0.5 => / 2.0 = 0.25 g
+    accel = compute_ec8_seismic_accel_g(
+        a_g_mps2=0.2 * 9.80665,
+        soil_factor_s=1.0,
+        importance_gamma_a=1.0,
+        behavior_q_a=2.0,
+        z_over_h=1.0,
+        t_a_over_t_1=0.0,
+    )
+    assert accel == pytest.approx(0.25, rel=1e-9)
+
+    # Support allowable force overload triggers FAIL
+    base = EXAMPLE_PROJECTS["hvac_seismic"]
+    overloaded_supports = [
+        sup.model_copy(update={"allowable_force_n": (10.0, 10.0, 10.0)})
+        if sup.id == "FIX_BASE"
+        else sup
+        for sup in base.supports
+    ]
+    proj = base.model_copy(update={"supports": overloaded_supports})
+    mesh = generate_mesh(proj, CATALOG, max_element_length=0.5, bend_subdivisions=8)
+    results = SOLVER.solve(proj, mesh, CATALOG)
+    report = evaluate_code_check(proj, mesh, results, CATALOG)
+    assert report.overall_status == "FAIL"
+    assert report.summary_by_category["support_reactions"] > 1.0
+    assert "deflection" in report.summary_by_category
+
+
+def test_api_examples_and_analyze_endpoints() -> None:
+    client = TestClient(app)
+
+    resp_ex = client.get("/examples")
+    assert resp_ex.status_code == 200
+    examples = resp_ex.json()
+    assert len(examples) == 6
+
+    for ex in examples:
+        resp_an = client.post(
+            "/analyze",
+            json={"project": ex["project"], "solver": "linear"},
+        )
+        assert resp_an.status_code == 200
+        body = resp_an.json()
+        assert "mesh" in body and "results" in body and "code_check" in body
+        assert "element_fields" in body and "field_summaries" in body
+        assert len(body["mesh"]["elements"]) > 0
+        assert len(body["mesh"]["supports"]) > 0
+        assert body["code_check"]["design_code"] == ex["design_code"]
+        if ex["id"] != "benchmark_hovgaard_3d":
+            assert body["code_check"]["overall_status"] == "PASS"

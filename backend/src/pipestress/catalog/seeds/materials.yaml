@@ -1,0 +1,238 @@
+# Piping materials with temperature-dependent curves (SI units: Pa, 1/K, kg/m3, deg C)
+# alpha_per_k = mean secant thermal expansion coefficient from 20 deg C
+materials:
+  - id: P235GH
+    standard: EN 10216-2
+    description: Non-alloy steel for pressure purposes
+    density_kg_m3: 7850.0
+    poisson: 0.30
+    e_curve:
+      - [20.0, 212.0e9]
+      - [100.0, 207.0e9]
+      - [200.0, 199.0e9]
+      - [300.0, 192.0e9]
+      - [400.0, 184.0e9]
+    alpha_curve:
+      - [20.0, 11.1e-6]
+      - [100.0, 11.6e-6]
+      - [200.0, 12.2e-6]
+      - [300.0, 12.8e-6]
+      - [400.0, 13.4e-6]
+    rp02_curve:
+      - [20.0, 235.0e6]
+      - [100.0, 198.0e6]
+      - [200.0, 170.0e6]
+      - [300.0, 132.0e6]
+      - [400.0, 108.0e6]
+    f_allow_curve:
+      - [20.0, 150.0e6]
+      - [100.0, 132.0e6]
+      - [200.0, 113.0e6]
+      - [300.0, 88.0e6]
+      - [400.0, 72.0e6]
+
+  - id: P265GH
+    standard: EN 10216-2
+    description: Non-alloy steel for elevated temperature pressure piping
+    density_kg_m3: 7850.0
+    poisson: 0.30
+    e_curve:
+      - [20.0, 212.0e9]
+      - [100.0, 207.0e9]
+      - [200.0, 199.0e9]
+      - [300.0, 192.0e9]
+      - [400.0, 184.0e9]
+    alpha_curve:
+      - [20.0, 11.1e-6]
+      - [100.0, 11.6e-6]
+      - [200.0, 12.2e-6]
+      - [300.0, 12.8e-6]
+      - [400.0, 13.4e-6]
+    rp02_curve:
+      - [20.0, 265.0e6]
+      - [100.0, 226.0e6]
+      - [200.0, 195.0e6]
+      - [300.0, 154.0e6]
+      - [400.0, 126.0e6]
+    f_allow_curve:
+      - [20.0, 165.0e6]
+      - [100.0, 150.0e6]
+      - [200.0, 130.0e6]
+      - [300.0, 102.0e6]
+      - [400.0, 84.0e6]
+
+  - id: 16Mo3
+    standard: EN 10216-2
+    description: Alloy steel (Mo) for elevated temperatures
+    density_kg_m3: 7850.0
+    poisson: 0.30
+    e_curve:
+      - [20.0, 212.0e9]
+      - [100.0, 207.0e9]
+      - [200.0, 200.0e9]
+      - [300.0, 192.0e9]
+      - [400.0, 184.0e9]
+    alpha_curve:
+      - [20.0, 11.1e-6]
+      - [100.0, 11.7e-6]
+      - [200.0, 12.4e-6]
+      - [300.0, 13.0e-6]
+      - [400.0, 13.6e-6]
+    rp02_curve:
+      - [20.0, 280.0e6]
+      - [100.0, 243.0e6]
+      - [200.0, 217.0e6]
+      - [300.0, 180.0e6]
+      - [400.0, 155.0e6]
+    f_allow_curve:
+      - [20.0, 180.0e6]
+      - [100.0, 162.0e6]
+      - [200.0, 144.0e6]
+      - [300.0, 120.0e6]
+      - [400.0, 103.0e6]
+
+  - id: "1.4301"
+    standard: EN 10216-5
+    description: Austenitic stainless steel X5CrNi18-10 (AISI 304)
+    density_kg_m3: 7900.0
+    poisson: 0.30
+    e_curve:
+      - [20.0, 200.0e9]
+      - [100.0, 194.0e9]
+      - [200.0, 186.0e9]
+      - [300.0, 179.0e9]
+      - [400.0, 172.0e9]
+    alpha_curve:
+      - [20.0, 16.0e-6]
+      - [100.0, 16.5e-6]
+      - [200.0, 17.0e-6]
+      - [300.0, 17.5e-6]
+      - [400.0, 18.0e-6]
+    rp02_curve:
+      - [20.0, 210.0e6]
+      - [100.0, 157.0e6]
+      - [200.0, 127.0e6]
+      - [300.0, 110.0e6]
+      - [400.0, 98.0e6]
+    f_allow_curve:
+      - [20.0, 140.0e6]
+      - [100.0, 130.0e6]
+      - [200.0, 108.0e6]
+      - [300.0, 95.0e6]
+      - [400.0, 86.0e6]
+
+  - id: "1.4404"
+    standard: EN 10216-5
+    description: Austenitic stainless steel X2CrNiMo17-12-2 (AISI 316L)
+    density_kg_m3: 7980.0
+    poisson: 0.30
+    e_curve:
+      - [20.0, 200.0e9]
+      - [100.0, 194.0e9]
+      - [200.0, 186.0e9]
+      - [300.0, 179.0e9]
+      - [400.0, 172.0e9]
+    alpha_curve:
+      - [20.0, 16.0e-6]
+      - [100.0, 16.5e-6]
+      - [200.0, 17.0e-6]
+      - [300.0, 17.5e-6]
+      - [400.0, 18.0e-6]
+    rp02_curve:
+      - [20.0, 220.0e6]
+      - [100.0, 166.0e6]
+      - [200.0, 137.0e6]
+      - [300.0, 118.0e6]
+      - [400.0, 108.0e6]
+    f_allow_curve:
+      - [20.0, 146.0e6]
+      - [100.0, 136.0e6]
+      - [200.0, 114.0e6]
+      - [300.0, 100.0e6]
+      - [400.0, 92.0e6]
+
+  - id: Cu-DHP
+    standard: EN 1057
+    description: Seamless copper tube (CW024A)
+    density_kg_m3: 8940.0
+    poisson: 0.34
+    e_curve:
+      - [20.0, 130.0e9]
+      - [100.0, 126.0e9]
+      - [200.0, 120.0e9]
+    alpha_curve:
+      - [20.0, 16.8e-6]
+      - [100.0, 17.2e-6]
+      - [200.0, 17.6e-6]
+    rp02_curve:
+      - [20.0, 100.0e6]
+      - [100.0, 90.0e6]
+      - [200.0, 75.0e6]
+    f_allow_curve:
+      - [20.0, 66.0e6]
+      - [100.0, 60.0e6]
+      - [200.0, 50.0e6]
+
+  - id: PE100
+    standard: EN 12201 / DVS 2205-1
+    description: PE100 polyethylene (short-term elastic modulus)
+    density_kg_m3: 955.0
+    poisson: 0.40
+    e_curve:
+      - [0.0, 1300.0e6]
+      - [10.0, 1150.0e6]
+      - [20.0, 1000.0e6]
+      - [40.0, 700.0e6]
+    alpha_curve:
+      - [0.0, 1.8e-4]
+      - [20.0, 1.8e-4]
+      - [40.0, 2.0e-4]
+    rp02_curve:
+      - [0.0, 26.0e6]
+      - [20.0, 22.0e6]
+      - [40.0, 16.0e6]
+    f_allow_curve:
+      - [0.0, 9.0e6]
+      - [20.0, 8.0e6]
+      - [40.0, 6.2e6]
+
+  - id: PE100_LONGTERM
+    standard: EN 12201 / DVS 2205-1
+    description: PE100 polyethylene (50-year creep modulus for sustained/buried checks)
+    density_kg_m3: 955.0
+    poisson: 0.40
+    e_curve:
+      - [0.0, 320.0e6]
+      - [10.0, 280.0e6]
+      - [20.0, 240.0e6]
+      - [40.0, 160.0e6]
+    alpha_curve:
+      - [0.0, 1.8e-4]
+      - [20.0, 1.8e-4]
+      - [40.0, 2.0e-4]
+    rp02_curve:
+      - [0.0, 26.0e6]
+      - [20.0, 22.0e6]
+      - [40.0, 16.0e6]
+    f_allow_curve:
+      - [0.0, 9.0e6]
+      - [20.0, 8.0e6]
+      - [40.0, 6.2e6]
+
+  - id: HOVGAARD_MAT
+    standard: NUREG/CR-1677 / SSLL101A
+    description: Hovgaard 3D bend benchmark steel (effective density incl. contents)
+    density_kg_m3: 13404.106
+    poisson: 0.30
+    e_curve:
+      - [0.0, 165.8e9]
+      - [500.0, 165.8e9]
+    alpha_curve:
+      - [0.0, 12.88e-6]
+      - [500.0, 12.88e-6]
+    rp02_curve:
+      - [0.0, 235.0e6]
+      - [500.0, 180.0e6]
+    f_allow_curve:
+      - [0.0, 150.0e6]
+      - [500.0, 120.0e6]
