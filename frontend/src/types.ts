@@ -281,12 +281,22 @@ export interface ModeInfo {
   mass_eff_z_pct: number;
 }
 
+export interface BucklingModeInfo {
+  mode_number: number;
+  load_case_id: string;
+  load_factor: number;
+  critical_force_n: number;
+  max_compression_n: number;
+  mode_shape: Record<string, [number, number, number]>;
+}
+
 export interface ResultSet {
   solver_name: string;
   project_id: string;
   load_case_results: Record<string, LoadCaseResult>;
   combination_results: Record<string, LoadCaseResult>;
   modal_results: ModeInfo[];
+  buckling_results?: Record<string, BucklingModeInfo[]>;
   nonlinear_used: boolean;
   warnings: string[];
 }
@@ -361,4 +371,78 @@ export interface AnalysisResponse {
   element_fields: Record<string, Record<string, ElementFieldDTO>>;
   field_summaries: Record<string, LoadCaseFieldSummaryDTO>;
   applied_loads?: Record<string, AppliedLoadCaseDTO>;
+}
+
+export type OptimizationGoal =
+  | "balanced"
+  | "min_supports"
+  | "min_nozzle_loads"
+  | "min_weight";
+
+export interface OptimizationConfig {
+  goal: OptimizationGoal;
+  target_utilization: number;
+  max_span_m: number | null;
+  bend_exclusion_m: number;
+  allowed_support_types: string[];
+  locked_support_ids: string[];
+  optimize_profiles: boolean;
+  max_iterations: number;
+  top_k: number;
+  verify_with_code_aster: boolean;
+  seed: number;
+}
+
+export interface SpanInfo {
+  segment_id: string;
+  length_m: number;
+  allowable_span_m: number;
+  actual_max_span_m: number;
+  ok: boolean;
+}
+
+export interface CandidateMetrics {
+  total_supports: number;
+  mutable_supports: number;
+  support_cost: number;
+  steel_mass_kg: number;
+  max_utilization: number;
+  overall_status: "PASS" | "FAIL";
+  max_span_m: number;
+  allowable_span_m: number;
+  span_violations: number;
+  nozzle_max_force_kn: number;
+  nozzle_max_moment_knm: number;
+  nozzle_utilization: number;
+  max_displacement_mm: number;
+  objective_score: number;
+  verified_by: "linear" | "code_aster";
+}
+
+export interface OptimizationVariant {
+  rank: number;
+  label: string;
+  summary: string;
+  metrics: CandidateMetrics;
+  project: PipingProject;
+  profile_changes: Record<string, string>;
+}
+
+export interface OptimizationIterationPoint {
+  iteration: number;
+  best_score: number;
+  current_score: number;
+  max_util: number;
+  n_supports: number;
+}
+
+export interface OptimizationReport {
+  baseline: CandidateMetrics;
+  best: CandidateMetrics;
+  variants: OptimizationVariant[];
+  span_table: SpanInfo[];
+  history: OptimizationIterationPoint[];
+  evaluations: number;
+  elapsed_s: number;
+  notes: string[];
 }

@@ -331,6 +331,17 @@ $$\sigma_{\text{vM}} = \sqrt{\sigma_x^2 - \sigma_x \sigma_h + \sigma_h^2 + 3\tau
 - **Biaxiale Biegung bei `i_beam`:** $\sigma_b = \dfrac{|M_y|}{W_y} + \dfrac{|M_z|}{W_z}$
 - **Durchbiegungsnachweis:** $|u_z| \le L / 250$ für horizontale Rohrleitungen (Eigengewicht); $|u_z| \le L / 500$ für durchlaufende `i_beam`-Kranbahnträger (Eigengewicht + Punktlasten + Schnee, bezogen auf die Gesamtfeldlänge $L$).
 
+#### Stabilitäts- & Knicknachweis (Euler-Eigenwertanalyse + EN 1993-1-1 §6.3.1)
+Für Lastfälle mit signifikanter axialer Druckkraft ($|N_{\text{comp}}| > 100\,\text{N}$) löst `pipestress.solvers.buckling` das verallgemeinerte Eigenwertproblem mit der konsistenten geometrischen Steifigkeitsmatrix $\mathbf{K}_G(N)$:
+
+$$\mathbf{K}_E\,\boldsymbol{\phi} = -\lambda_{\text{cr}}\,\mathbf{K}_G(N)\,\boldsymbol{\phi} \qquad \Longleftrightarrow \qquad (-\mathbf{K}_G)\,\boldsymbol{\phi} = \frac{1}{\lambda_{\text{cr}}}\,\mathbf{K}_E\,\boldsymbol{\phi}$$
+
+Aus dem kleinsten positiven Knick-Lastfaktor $\lambda_{\text{cr},1}$ folgt $N_{\text{cr}} = \lambda_{\text{cr},1} \cdot |N_{\text{comp}}|$ sowie der Biegeknicknachweis nach EN 1993-1-1 §6.3.1:
+
+$$\bar{\lambda} = \sqrt{\frac{A\,f_y}{N_{\text{cr}}}}, \qquad \Phi = \frac{1}{2}\!\left[1 + \alpha_{\text{imp}}(\bar{\lambda} - 0.2) + \bar{\lambda}^2\right], \qquad \chi = \min\!\left(1.0,\, \frac{1}{\Phi + \sqrt{\Phi^2 - \bar{\lambda}^2}}\right)$$
+
+mit $\alpha_{\text{imp}} = 0.21$ (Knicklinie `a`, Kreisrohre) bzw. $0.34$ (Knicklinie `b`, `i_beam`/`box`), $\gamma_{M1} = 1.1$ (Metall) bzw. $1.0$ (PE100) und Auslastung $\eta = \max(\sigma_c / (\chi f_y / \gamma_{M1}),\; 1 / \lambda_{\text{cr},1})$. Die normierte 3D-Knickfigur lässt sich direkt im Viewport überlagert darstellen.
+
 #### Lager-, Stutzen- & 4-Dübel-Abschätzung
 - **Lager-/Stutzengrenzen:** $\eta_{\text{sup}} = \max\!\left(\frac{|F_i|}{F_{\text{zul},i}},\, \frac{|M_i|}{M_{\text{zul},i}}\right)$ über alle Lastfälle und Kombinationen.
 - **Vorabschätzung quadratische 4-Dübel-Ankerplatte** (Lochabstand $a$, $N_{\text{Zug}} = -F_z$ bei Deckenankern `ANC_*`/`SpringHanger` bzw. $+F_z$ bei Bodenlagern; bei Spektrum-Einhüllenden $|F_z|$):
@@ -345,6 +356,6 @@ $$\sigma_{\text{vM}} = \sqrt{\sigma_x^2 - \sigma_x \sigma_h + \sigma_h^2 + 3\tau
 - **Lokale Schalenspannungen / Ovalisierung** an Stutzen, T-Stücken und Sattellagern (z. B. WRC 107 / WRC 537 oder 3D-Schalen-/Volumen-FEA).
 - **Flansch- und Dichtungennachweise** (EN 1591 / ASME VIII).
 - **Detaillierte Beton-/Dübelbemessung** (Randabstände, Betonausbruch, Gruppeneffekt, Dübel-Interaktion nach EN 1992-4) — die 4-Dübel-Werte dienen als Vorabschätzung!
-- **Stabilitätsnachweise** (lokales Beulen dünnwandiger Rohre, Biegedrillknicken von I-Trägern nach EN 1993-1-1).
+- **Stabilitätsnachweise:** Globales Biegeknicken wird linear-eigenwertbasiert (Euler + EN 1993-1-1 $\chi$) erfasst; **lokales Schalenbeulen** dünnwandiger Rohre und Biegedrillknicken von I-Trägern erfordern weiterhin Detailnachweise.
 - **Volltransiente Fluid-Struktur-Kopplung (FSI):** Druckstöße werden quasi-statisch über Joukowsky + `DAF` angesetzt.
 - **Schlanke Leitungen unter sehr großen Verformungen** (Theorie II./III. Ordnung): Berechnung erfolgt nach Theorie I. Ordnung (kleine Verformungen).

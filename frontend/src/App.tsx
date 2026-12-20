@@ -9,9 +9,11 @@ import {
 } from "./api";
 import { LegendModal } from "./components/LegendModal";
 import { LoadCaseMatrix } from "./components/LoadCaseMatrix";
+import { OptimizerModal } from "./components/OptimizerModal";
 import { PipeViewport3D, type RenderStyle, type ViewMode } from "./components/PipeViewport3D";
 import type {
   AnalysisResponse,
+  BucklingModeInfo,
   ExampleEntry,
   ForceDisplayMode,
   Material,
@@ -23,7 +25,7 @@ import type {
 import { computeAnchorLoad } from "./utils/anchorForces";
 import { createNewSupport } from "./utils/supportPresets";
 
-type ResultTab = "code" | "matrix" | "reactions" | "displacements" | "modal";
+type ResultTab = "code" | "matrix" | "reactions" | "displacements" | "modal" | "buckling";
 
 export default function App() {
   const [examples, setExamples] = useState<ExampleEntry[]>([]);
@@ -57,6 +59,7 @@ export default function App() {
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [selectedSupportId, setSelectedSupportId] = useState<string | null>(null);
   const [resultTab, setResultTab] = useState<ResultTab>("code");
+  const [activeBucklingMode, setActiveBucklingMode] = useState<BucklingModeInfo | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -76,6 +79,7 @@ export default function App() {
   const [jsonDraft, setJsonDraft] = useState<string>("");
 
   const [legendOpen, setLegendOpen] = useState<boolean>(false);
+  const [optimizerOpen, setOptimizerOpen] = useState<boolean>(false);
 
   const [reportOpen, setReportOpen] = useState<boolean>(false);
   const [reportBusy, setReportBusy] = useState<boolean>(false);
@@ -90,6 +94,7 @@ export default function App() {
       try {
         const res = await analyzeProject(proj, targetSolver);
         setAnalysis(res);
+        setActiveBucklingMode(null);
         setActiveLoadCaseId((prev) => {
           if (prev && res.results.load_case_results[prev]) return prev;
           const th = proj.load_cases.find((lc) => lc.kind === "thermal");
@@ -332,6 +337,14 @@ export default function App() {
             Bericht
           </button>
 
+          <button
+            type="button"
+            onClick={() => setOptimizerOpen(true)}
+            disabled={!project || loading}
+          >
+            Optimieren
+          </button>
+
           <button type="button" onClick={() => setLegendOpen(true)}>
             Legende
           </button>
@@ -362,7 +375,10 @@ export default function App() {
               <select
                 id="lc-select"
                 value={activeLoadCaseId}
-                onChange={(e) => setActiveLoadCaseId(e.target.value)}
+                onChange={(e) => {
+                  setActiveLoadCaseId(e.target.value);
+                  setActiveBucklingMode(null);
+                }}
               >
                 {project?.load_cases.map((lc) => (
                   <option key={lc.id} value={lc.id}>
@@ -402,6 +418,28 @@ export default function App() {
                 onChange={(e) => setDeformationScale(Number(e.target.value))}
               />
             </div>
+
+            {(() => {
+              const lcBuck = analysis?.results.buckling_results?.[activeLoadCaseId]?.[0];
+              if (!lcBuck) return null;
+              const isActive =
+                activeBucklingMode?.load_case_id === lcBuck.load_case_id &&
+                activeBucklingMode?.mode_number === lcBuck.mode_number;
+              return (
+                <button
+                  type="button"
+                  className={`btn-buckle-toggle ${
+                    isActive ? "active" : lcBuck.load_factor <= 1.5 ? "crit" : ""
+                  }`}
+                  onClick={() => setActiveBucklingMode(isActive ? null : lcBuck)}
+                  title="Lineare Knick-Eigenform überlagert im 3D-Viewer darstellen"
+                >
+                  {isActive
+                    ? `Knickfigur ausblenden (λ=${lcBuck.load_factor.toFixed(2)})`
+                    : `Knickfigur anzeigen (λ=${lcBuck.load_factor.toFixed(2)})`}
+                </button>
+              );
+            })()}
 
             <label className="checkbox-row">
               <input
@@ -863,6 +901,8 @@ export default function App() {
           showMaxCallout={showMaxCallout}
           selectedElementId={selectedElementId}
           selectedSupportId={selectedSupportId}
+          activeBucklingMode={activeBucklingMode}
+          onClearBucklingMode={() => setActiveBucklingMode(null)}
           onSelectElement={handleSelectElement}
           onSelectSupport={handleSelectSupport}
           onSelectLoadCase={setActiveLoadCaseId}
@@ -907,6 +947,18 @@ export default function App() {
                 onClick={() => setResultTab("modal")}
               >
                 Modalanalyse ({analysis?.results.modal_results.length ?? 0})
+              </button>
+              <button
+                type="button"
+                className={`tab-btn ${resultTab === "buckling" ? "active" : ""}`}
+                onClick={() => setResultTab("buckling")}
+              >
+                Knicken (
+                {Object.values(analysis?.results.buckling_results ?? {}).reduce(
+                  (acc, list) => acc + list.length,
+                  0
+                )}
+                )
               </button>
             </div>
 
@@ -1216,6 +1268,67 @@ export default function App() {
                 )}
               </>
             )}
+            {analysis && resultTab === "buckling" && (
+              <>
+                {Object.keys(analysis.results.buckling_results ?? {}).length === 0 ? (
+                  <div style={{ color: "var(--muted)" }}>
+                    Keine signifikanten Drucknormalkräfte (&gt; 0.1 kN) vorhanden — keine
+                    Knickgefahr.
+                  </div>
+                ) : (
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Lastfall</th>
+                        <th>Mode</th>
+                        <th>λ_cr [-]</th>
+                        <th>|N_max| [kN]</th>
+                        <th>N_cr [kN]</th>
+                        <th>3D-Visualisierung</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(analysis.results.buckling_results ?? {}).flatMap(
+                        ([lcId, modes]) =>
+                          modes.map((m) => {
+                            const isActive =
+                              activeBucklingMode?.load_case_id === m.load_case_id &&
+                              activeBucklingMode?.mode_number === m.mode_number;
+                            return (
+                              <tr
+                                key={`${lcId}_${m.mode_number}`}
+                                className={isActive ? "row-selected" : ""}
+                              >
+                                <td>
+                                  <code>{lcId}</code>
+                                </td>
+                                <td>#{m.mode_number}</td>
+                                <td className={m.load_factor <= 1.5 ? "txt-fail" : "txt-pass"}>
+                                  {m.load_factor.toFixed(2)}
+                                </td>
+                                <td>{(m.max_compression_n / 1e3).toFixed(2)}</td>
+                                <td>{(m.critical_force_n / 1e3).toFixed(1)}</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className={isActive ? "btn-primary" : ""}
+                                    onClick={() => {
+                                      setActiveLoadCaseId(lcId);
+                                      setActiveBucklingMode(isActive ? null : m);
+                                    }}
+                                  >
+                                    {isActive ? "Aktiv" : "3D-Knickfigur"}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })
+                      )}
+                    </tbody>
+                  </table>
+                )}
+              </>
+            )}
           </div>
         </section>
       </div>
@@ -1288,6 +1401,20 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <OptimizerModal
+        open={optimizerOpen}
+        project={project}
+        asterOnline={asterOnline}
+        onClose={() => setOptimizerOpen(false)}
+        onApplyProject={(nextProj) => {
+          const cloned = structuredClone(nextProj);
+          setProject(cloned);
+          setSelectedSupportId(null);
+          setSelectedElementId(null);
+          void runAnalysis(cloned, solver);
+        }}
+      />
 
       <LegendModal open={legendOpen} onClose={() => setLegendOpen(false)} />
 

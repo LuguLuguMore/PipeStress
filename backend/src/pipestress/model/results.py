@@ -79,6 +79,17 @@ class ModeInfo(BaseModel):
     mass_eff_z_pct: float = 0.0
 
 
+class BucklingModeInfo(BaseModel):
+    """Linear eigenvalue buckling mode (K_E * phi = -lambda * K_G(N) * phi)."""
+
+    mode_number: int
+    load_case_id: str
+    load_factor: float
+    critical_force_n: float
+    max_compression_n: float
+    mode_shape: dict[str, tuple[float, float, float]] = Field(default_factory=dict)
+
+
 class ResultSet(BaseModel):
     """Complete result bundle returned by any SolverBackend."""
 
@@ -87,5 +98,6 @@ class ResultSet(BaseModel):
     load_case_results: dict[str, LoadCaseResult]
     combination_results: dict[str, LoadCaseResult] = Field(default_factory=dict)
     modal_results: list[ModeInfo] = Field(default_factory=list)
+    buckling_results: dict[str, list[BucklingModeInfo]] = Field(default_factory=dict)
     nonlinear_used: bool = False
     warnings: list[str] = Field(default_factory=list)

@@ -35,6 +35,7 @@ from pipestress.model import (
     WindLoadCase,
 )
 
+from .buckling import compute_buckling_modes
 from .transient_loads import (
     compensator_equivalent_section,
     compute_compensator_pressure_thrust,
@@ -912,6 +913,8 @@ class LinearBeamSolver:
         for combo in project.load_combinations:
             combo_results[combo.id] = _combine_results(combo, lc_results)
 
+        buckling_results = compute_buckling_modes(project, mesh, lc_results, catalog)
+
         unique_warnings = list(dict.fromkeys(warnings))
         return ResultSet(
             solver_name=self.name,
@@ -919,6 +922,7 @@ class LinearBeamSolver:
             load_case_results=lc_results,
             combination_results=combo_results,
             modal_results=modal_results,
+            buckling_results=buckling_results,
             nonlinear_used=False,
             warnings=unique_warnings,
         )

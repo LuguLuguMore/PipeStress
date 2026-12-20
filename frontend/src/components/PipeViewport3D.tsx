@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
   AnalysisResponse,
+  BucklingModeInfo,
   ForceDisplayMode,
   LoadCase,
   LoadCaseResult,
@@ -46,6 +47,8 @@ interface PipeViewport3DProps {
   onSelectLoadCase: (lcId: string) => void;
   onUpdateSupport?: (updated: SupportConfig) => void;
   onDeleteSupport?: (supportId: string) => void;
+  activeBucklingMode?: BucklingModeInfo | null;
+  onClearBucklingMode?: () => void;
 }
 
 // 20-step authentic ROHR2 / scientific jet-rainbow engineering colormap
@@ -626,6 +629,8 @@ export function PipeViewport3D({
   onSelectLoadCase,
   onUpdateSupport,
   onDeleteSupport,
+  activeBucklingMode = null,
+  onClearBucklingMode,
 }: PipeViewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -1365,10 +1370,38 @@ export function PipeViewport3D({
       Object.values(analysis.results.load_case_results)[0];
 
     const nodeCoords = new Map<string, [number, number, number]>();
-    for (const n of analysis.mesh.nodes) nodeCoords.set(n.id, n.coords);
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity;
+    for (const n of analysis.mesh.nodes) {
+      nodeCoords.set(n.id, n.coords);
+      minX = Math.min(minX, n.coords[0]);
+      maxX = Math.max(maxX, n.coords[0]);
+      minY = Math.min(minY, n.coords[1]);
+      maxY = Math.max(maxY, n.coords[1]);
+      minZ = Math.min(minZ, n.coords[2]);
+      maxZ = Math.max(maxZ, n.coords[2]);
+    }
+    const modelExtent = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1.0);
+    const buckleAmp =
+      activeBucklingMode && deformationScale > 0
+        ? Math.max(0.12, modelExtent * 0.04) * (deformationScale / 10)
+        : 0;
 
     const deformed = (nodeId: string): THREE.Vector3 => {
       const base = nodeCoords.get(nodeId) ?? [0, 0, 0];
+      if (activeBucklingMode) {
+        const bs = activeBucklingMode.mode_shape[nodeId];
+        if (!bs || buckleAmp === 0) return toThree(base);
+        return toThree([
+          base[0] + bs[0] * buckleAmp,
+          base[1] + bs[1] * buckleAmp,
+          base[2] + bs[2] * buckleAmp,
+        ]);
+      }
       const disp = lcRes?.displacements[nodeId];
       if (!disp || deformationScale === 0) return toThree(base);
       return toThree([
@@ -1715,6 +1748,7 @@ export function PipeViewport3D({
     selectedElementId,
     selectedSupportId,
     fieldMeta,
+    activeBucklingMode,
   ]);
 
   const selectedElemInfo =
@@ -1789,6 +1823,28 @@ export function PipeViewport3D({
           </div>
         ))}
       </div>
+
+      {/* Active Buckling Mode Banner */}
+      {activeBucklingMode && (
+        <div
+          className="buckle-banner"
+          style={{
+            borderColor: activeBucklingMode.load_factor <= 1.5 ? "var(--fail)" : "var(--warn)",
+          }}
+        >
+          <span>
+            <strong>Knickfigur Mode #{activeBucklingMode.mode_number}</strong> (
+            {activeBucklingMode.load_case_id}) · λ_cr ={" "}
+            <strong>{activeBucklingMode.load_factor.toFixed(2)}</strong> · N_cr ={" "}
+            {(activeBucklingMode.critical_force_n / 1e3).toFixed(1)} kN
+          </span>
+          {onClearBucklingMode && (
+            <button type="button" onClick={onClearBucklingMode}>
+              ×
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Scientific KPI Strip */}
       {fieldMeta.summary && (

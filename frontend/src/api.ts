@@ -4,6 +4,8 @@ import type {
   ExampleEntry,
   HealthResponse,
   Material,
+  OptimizationConfig,
+  OptimizationReport,
   PipeSection,
   PipingProject,
   ResultSet,
@@ -98,4 +100,14 @@ export async function generateReport(payload: ReportRequestPayload): Promise<str
     throw new Error(detail);
   }
   return res.text();
+}
+
+export function optimizeProject(
+  project: PipingProject,
+  config: OptimizationConfig
+): Promise<OptimizationReport> {
+  return requestJson<OptimizationReport>("/optimize", {
+    method: "POST",
+    body: JSON.stringify({ project, config }),
+  });
 }

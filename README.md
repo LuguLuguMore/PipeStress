@@ -24,6 +24,7 @@ Modulares 3D-Rohrstatik-Tool auf Basis von Beam-/Pipe-Elementen mit **Dual-Solve
   - **Wind (`WindLoadCase`, EN 1991-1-4) & Schnee (`SnowLoadCase`, EN 1991-1-3):** richtungsabhängige Streckenlasten (`FORCE_POUTRE` in `code_aster`).
   - **Axialkompensator (`CompensatorSegment`):** äquivalente Balgsteifigkeit + **Pressure Thrust** ($F = p_i \cdot A_{\text{eff}}$) als Knotenlasten auf angrenzende Rohre und Festpunkte.
   - Modalanalyse (`eigh`/`eigsh`) & EC8 Typ-1 Antwortspektrum (**CQC** / **SRSS**).
+  - **Lineare Knick-Eigenwertanalyse (`buckling.py`):** $\mathbf{K}_E \boldsymbol{\phi} = -\lambda \mathbf{K}_G(N) \boldsymbol{\phi}$ inkl. EN 1993-1-1 §6.3.1 Biegeknicknachweis ($\chi$, $\lambda_{\text{cr}}$) und **3D-Knickfigur** im Viewport (`Knicken`-Tab).
 - **`CodeAsterSolver` (Docker `simvia/code_aster:stable`, Version `17.4.0`):**
   - **Linear-statisch:** `MECA_STATIQUE` mit temperaturabhängigem `ELAS_FO` (`DEFI_FONCTION`).
   - **Modalanalyse & Erdbeben:** `CALC_MODES` + `NORM_MODE` + `COMB_SISM_MODAL` (EC8 Typ-1, `CQC`/`SRSS`, `QUAD`, `VALE_TOTA`) inkl. Export der Eigenfrequenzen & Modalmassen.
@@ -60,6 +61,10 @@ Modulares 3D-Rohrstatik-Tool auf Basis von Beam-/Pipe-Elementen mit **Dual-Solve
 - **Lastfall-Matrix (`Lager × Lastfälle`):** Eigener Tab mit Kennwert-Umschalter (`|F|`, `Fz`, `V_h`, `|M|`, `N_Dübel`, `η`), Heatmap-Färbung, `★`-Markierung des maßgebenden Lastfalls, Klick-Navigation zum 3D-Lager/Lastfall sowie Summenzeilen `Σ |F_Anker|` und `Σ |F_ext|`.
 - **Statischer Prüfbericht (`Bericht`):** Druckfertiges A4-**HTML/PDF** (inkl. 2D-SVG-Systemskizze, Lastfall-Matrix, 4-Dübel-Abschätzung, Normnachweisen & optionaler Modalanalyse) sowie **Markdown (`.md`)**-Export.
 - Ein-/ausschaltbare **Knoten-Labels**, **Lager-Labels**, **Kraft-Beschriftungen**, **Max-Wert Callout**, unverformte Geist-Geometrie & **Modalanalyse-Tab**.
+- **Lagerungs-, Stützweiten-, Stutzenlast- & Träger-Optimierung (`pipestress.optimizer`, Phase 4):**
+  - **Stufe 1 (Heuristik):** automatische Stützweitenberechnung ($L/250$ & Eigengewichtsspannung, Stahl & PE100), Bogen-/Kompensator-Freihaltezonen, Schutz gesperrter Lager (`locked`, `NOZ_*`, `ANC_*`).
+  - **Stufe 2 (Multi-Level-Optimierer):** Profilreduktion überdimensionierter Stahlträger (`HEB`/`IPE`/`RACK`), deterministisches Simulated Annealing + Greedy-Pruning via `LinearBeamSolver`, optionale End-Verifikation der Top-Variante via **`CodeAsterSolver`**.
+  - **Web-UI (`Optimieren`-Modal):** 4 Ziele (*Ausgewogen*, *Minimale Halterungen*, *Stutzenlast minimieren*, *Träger/Masse reduzieren*), Bestands-Lager einzeln sperrbar, Top-3-Varianten mit Stützweiten-Tabelle und Live-Übernahme in den 3D-Viewer.
 - **11 eingebaute Modelle:** Anlagenbau L-Bogen, **Hovgaard 3D-Benchmark (`NUREG/CR-1677 / SSLL101A`)**, Anergie PE100 SDR 11, Fernwärme KMR Z-Dehnschenkel, TGA Steigleitung (EC8-Antwortspektrum), **Mehrstöckige TGA-Decken-Rohrtrasse**, **3t Einschienen-Kranbahn (`HEB 200`)**, **Pumpenstutzen DN150 (API 610 / Momentengrenzen)**, **Dachaufstellung Rückkühler (Wind/Schnee/EC8)**, **Sammeltrasse mit Axialkompensator (`Pressure Thrust`)**, Nichtlineares Gleitlager mit Reibung & Abheben.
 
 ---
@@ -117,7 +122,7 @@ docker compose up -d --build
 ## Tests, Linting & Benchmarks
 
 ```powershell
-# Alle 66 Tests inkl. Live-code_aster-Tests & Hovgaard 3D-Benchmark
+# Alle 75 Tests inkl. Live-code_aster-Tests, Optimizer, Knickanalyse & Hovgaard 3D-Benchmark
 uv run pytest -v
 
 # Nur schnelle Tests ohne Docker
@@ -151,6 +156,7 @@ Weiterführende Dokumentation:
 | `POST` | `/solve` | Vernetzen & berechnen (`linear` oder `code_aster`), gibt `ResultSet` zurück |
 | `POST` | `/analyze` | Komplettlauf für die Web-UI (`mesh`, `results`, `code_check`, `element_fields`, `field_summaries`, `applied_loads`) |
 | `POST` | `/report` | Erzeugt druckfertigen A4-Prüfbericht als `HTML` (PDF-Druck) oder `Markdown` |
+| `POST` | `/optimize` | Phase-4-Optimierung (Stützweiten, Halterungen, Stutzenlasten, Trägerprofile) |
 
 ---
 
@@ -175,6 +181,7 @@ pipe_stress/
 │   │   ├── meshing/                 # 3D-Vernetzung, Bogen-k & SIF
 │   │   ├── solvers/                 # LinearBeamSolver & CodeAsterSolver
 │   │   ├── codes/                   # EN 13480-3, EN 13941, PE100, EC8/TGA
+│   │   ├── optimizer/               # Phase-4 Heuristik, SA & Profilreduktion
 │   │   ├── reporting/               # A4-HTML/PDF- & Markdown-Prüfbericht
 │   │   └── api/                     # FastAPI, Beispiele, Static-Mount
 │   └── tests/
@@ -189,5 +196,5 @@ pipe_stress/
 
 ## Geplante nächste Phasen
 
-- **Phase 4 — Lagerungsoptimierung:** Regelbasierte Vorbelegung (Stützweiten, Dehnschenkel) + Multi-Level-Optimierer (Screening via `LinearBeamSolver`, Verifikation via `CodeAsterSolver`).
+- **Phase 4 — Lagerungsoptimierung:** **Umgesetzt** (`pipestress.optimizer`, `POST /optimize`, `Optimieren`-Modal in der Web-UI inkl. Stützweiten, Stutzenlast-Minimierung, Trägerprofil-Reduktion & optionaler `code_aster`-Verifikation).
 - **Phase 5 — BIM/CAD & Advanced FEA:** Import/Export für **DXF** (`ezdxf`), **IFC** (`IfcOpenShell`), **DWG** (ODA), **Revit-Bridge**, sowie optional `TUYAU_3M`/`TUYAU_6M` und ASME B31.3.

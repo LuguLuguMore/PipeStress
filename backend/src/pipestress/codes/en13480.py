@@ -12,6 +12,7 @@ from .common import (
     assemble_report,
     classify_load_cases,
     cyclic_reduction_factor_en13480,
+    evaluate_buckling_checks,
     evaluate_support_checks,
     extract_operating_conditions,
     extract_surge_and_cycle_info,
@@ -190,5 +191,8 @@ class EN13480Checker:
                     )
                 )
 
+        buckling_checks, buck_notes = evaluate_buckling_checks(project, mesh, results, catalog)
+        element_checks.extend(buckling_checks)
+        notes.extend(buck_notes)
         support_checks = evaluate_support_checks(project, results)
         return assemble_report(self.code_name, project.id, element_checks, support_checks, notes)

@@ -11,6 +11,7 @@ from pipestress.model import PipingProject, ResultSet
 from .common import (
     assemble_report,
     classify_load_cases,
+    evaluate_buckling_checks,
     evaluate_support_checks,
     extract_operating_conditions,
     extract_surge_and_cycle_info,
@@ -145,5 +146,8 @@ class EN12201PE100Checker:
         if n_cycles > 0:
             notes.append(f"Lastwechsel An-/Abfahren: N = {n_cycles}.")
 
+        buckling_checks, buck_notes = evaluate_buckling_checks(project, mesh, results, catalog)
+        element_checks.extend(buckling_checks)
+        notes.extend(buck_notes)
         support_checks = evaluate_support_checks(project, results)
         return assemble_report(self.code_name, project.id, element_checks, support_checks, notes)

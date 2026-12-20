@@ -285,6 +285,91 @@ def evaluate_support_checks(
     return checks
 
 
+def evaluate_buckling_checks(
+    project: PipingProject,
+    mesh: FEMesh,
+    results: ResultSet,
+    catalog: CatalogStore,
+) -> tuple[list[ElementCheckResult], list[str]]:
+    """EN 1993-1-1 flexural buckling verification using eigenvalue load factor lambda_cr."""
+    if not results.buckling_results:
+        return [], []
+
+    t_op, _ = extract_operating_conditions(project)
+    best_by_elem: dict[str, ElementCheckResult] = {}
+    notes: list[str] = []
+    gov_lam = float("inf")
+    gov_lc = ""
+    gov_ncr_kn = 0.0
+
+    for lc_id, modes in results.buckling_results.items():
+        if not modes:
+            continue
+        lc_res = results.load_case_results.get(lc_id)
+        if lc_res is None:
+            continue
+        mode1 = modes[0]
+        lam_1 = mode1.load_factor
+        if lam_1 < gov_lam:
+            gov_lam = lam_1
+            gov_lc = lc_id
+            gov_ncr_kn = mode1.critical_force_n / 1e3
+
+        for elem in mesh.elements:
+            if elem.is_compensator:
+                continue
+            ef = lc_res.element_forces[elem.index]
+            n_min = min(ef.end_i.N, ef.end_j.N)
+            n_comp = -n_min
+            if n_comp <= 100.0:
+                continue
+
+            sec = catalog.get_section(elem.section_id)
+            mat = catalog.get_material(elem.material_id)
+            is_pe = mat.id.upper().startswith("PE")
+            f_y = mat.f_allow_at(t_op) if is_pe else mat.rp02_at(t_op)
+            gamma_m1 = 1.0 if is_pe else 1.1
+            alpha_imp = 0.21 if sec.profile_shape == "pipe" else 0.34
+
+            n_pl = sec.area_m2 * f_y
+            n_cr = max(lam_1 * n_comp, 1.0)
+            lam_bar = math.sqrt(n_pl / n_cr)
+            if lam_bar <= 0.2:
+                chi = 1.0
+            else:
+                phi = 0.5 * (1.0 + alpha_imp * (lam_bar - 0.2) + lam_bar * lam_bar)
+                disc = max(phi * phi - lam_bar * lam_bar, 0.0)
+                chi = min(1.0, 1.0 / (phi + math.sqrt(disc)))
+
+            sigma_c = n_comp / sec.area_m2
+            f_buck = chi * f_y / gamma_m1
+            util = max(sigma_c / max(f_buck, 1.0), 1.0 / max(lam_1, 1e-6))
+
+            prev = best_by_elem.get(elem.id)
+            if prev is None or util > prev.utilization:
+                best_by_elem[elem.id] = ElementCheckResult(
+                    element_id=elem.id,
+                    segment_id=elem.segment_id,
+                    node_i=mesh.nodes[elem.node_i].id,
+                    node_j=mesh.nodes[elem.node_j].id,
+                    check_name="buckling",
+                    formula_ref="EN 1993-1-1 §6.3.1 (Euler + χ)",
+                    stress_pa=sigma_c,
+                    allowable_pa=f_buck,
+                    utilization=util,
+                    status=status_from_util(util),
+                    sif=1.0,
+                )
+
+    checks = list(best_by_elem.values())
+    if gov_lc and (gov_lam < 3.0 or any(c.status == "FAIL" for c in checks)):
+        notes.append(
+            f"Knickanalyse: maßgebender Lastfall {gov_lc} → "
+            f"λ_cr = {gov_lam:.2f} (N_cr = {gov_ncr_kn:.1f} kN)."
+        )
+    return checks, notes
+
+
 def assemble_report(
     design_code: str,
     project_id: str,

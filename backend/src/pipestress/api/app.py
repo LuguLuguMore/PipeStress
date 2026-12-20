@@ -47,12 +47,14 @@ from pipestress.model import (
     WaterHammerLoadCase,
     WindLoadCase,
 )
+from pipestress.optimizer import OptimizationConfig, OptimizationReport, SupportOptimizer
 from pipestress.reporting import (
     ReportMetadata,
     render_html_report,
     render_markdown_report,
 )
 from pipestress.solvers import CodeAsterSolver, LinearBeamSolver
+from pipestress.solvers.buckling import compute_buckling_modes
 from pipestress.solvers.transient_loads import (
     compute_compensator_pressure_thrust,
     compute_snow_element_load,
@@ -75,6 +77,7 @@ app.add_middleware(
 _catalog = CatalogStore.default()
 _linear_solver = LinearBeamSolver()
 _aster_solver = CodeAsterSolver()
+_optimizer = SupportOptimizer(_linear_solver, _aster_solver)
 
 
 class SolveRequest(BaseModel):
@@ -648,7 +651,13 @@ def _run_solver(request: SolveRequest, mesh: FEMesh) -> ResultSet:
             detail=f"code_aster worker is not reachable at {_aster_solver.worker_url}",
         )
     try:
-        return _aster_solver.solve(request.project, mesh, _catalog)
+        res = _aster_solver.solve(request.project, mesh, _catalog)
+        if not res.buckling_results:
+            buck = compute_buckling_modes(
+                request.project, mesh, res.load_case_results, _catalog
+            )
+            res = res.model_copy(update={"buckling_results": buck})
+        return res
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -823,6 +832,24 @@ def generate_report(request: ReportRequest) -> Response:
         media_type="text/html; charset=utf-8",
         headers={"Content-Disposition": f'inline; filename="{safe_id}_bericht.html"'},
     )
+
+
+class OptimizeRequest(BaseModel):
+    """Request payload for running Phase 4 support/span/nozzle/profile optimization."""
+
+    project: PipingProject
+    config: OptimizationConfig = Field(default_factory=OptimizationConfig)
+
+
+@app.post("/optimize", response_model=OptimizationReport)
+def optimize_project(request: OptimizeRequest) -> OptimizationReport:
+    """Optimize supports, free spans, nozzle loads, and structural beam profiles."""
+    try:
+        return _optimizer.optimize(request.project, _catalog, request.config)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Optimization failed: {exc}") from exc
 
 
 _FRONTEND_DIST = Path(__file__).resolve().parents[4] / "frontend" / "dist"

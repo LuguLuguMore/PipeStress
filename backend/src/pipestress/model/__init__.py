@@ -25,6 +25,7 @@ from .loads import (
 )
 from .project import PipingProject
 from .results import (
+    BucklingModeInfo,
     ElementEndForces,
     ElementInternalForces,
     LoadCaseResult,
@@ -38,6 +39,7 @@ from .supports import Axis, DofRestraints, DofSpec, Support, SupportType
 __all__ = [
     "Axis",
     "BendSegment",
+    "BucklingModeInfo",
     "CompensatorSegment",
     "DofRestraints",
     "DofSpec",
