@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type {
@@ -12,6 +12,7 @@ import type {
   SupportConfig,
 } from "../types";
 import { computeAnchorLoad } from "../utils/anchorForces";
+import { SpaceMouseController, type SpaceMouseStatus } from "../utils/spaceMouse";
 import { SupportLoadTransferCard } from "./SupportLoadTransferCard";
 
 export type ViewMode = "3d" | "xy" | "xz" | "yz";
@@ -649,6 +650,17 @@ export function PipeViewport3D({
   onSelectElementRef.current = onSelectElement;
   onSelectSupportRef.current = onSelectSupport;
 
+  const spaceMouseRef = useRef<SpaceMouseController | null>(null);
+  const fitCameraRef = useRef<() => void>(() => {});
+  const centerPivotRef = useRef<() => void>(() => {});
+  const pivotVisibleUntilRef = useRef<number>(0);
+  const [spaceMouseStatus, setSpaceMouseStatus] = useState<SpaceMouseStatus>({
+    connected: false,
+    mode: "none",
+    deviceName: "",
+  });
+  const [spaceMouseError, setSpaceMouseError] = useState<string | null>(null);
+
   // Determine colorbar range & units for active resultField
   const fieldMeta = useMemo(() => {
     const unitMap: Record<ResultField, { label: string; unit: string }> = {
@@ -887,9 +899,92 @@ export function PipeViewport3D({
     controls.update();
   };
 
+  const centerPivot = () => {
+    const controls = controlsRef.current;
+    const group = modelGroupRef.current;
+    const cam = activeCamRef.current;
+    const ortho = orthoCamRef.current;
+    if (!controls || !cam) return;
+
+    let target: THREE.Vector3 | null = null;
+    if (selectedSupportId && analysis) {
+      const sup = analysis.mesh.supports.find((s) => s.support_id === selectedSupportId);
+      if (sup) target = toThree(sup.coords);
+    } else if (selectedElementId && analysis) {
+      const el = analysis.mesh.elements.find((e) => e.id === selectedElementId);
+      if (el) {
+        const ni = analysis.mesh.nodes.find((n) => n.id === el.node_i_id);
+        const nj = analysis.mesh.nodes.find((n) => n.id === el.node_j_id);
+        if (ni && nj) {
+          target = toThree(ni.coords).add(toThree(nj.coords)).multiplyScalar(0.5);
+        }
+      }
+    }
+    if (!target && group && group.children.length > 0) {
+      const box = new THREE.Box3().setFromObject(group);
+      if (!box.isEmpty()) target = box.getCenter(new THREE.Vector3());
+    }
+    if (!target) return;
+
+    if (ortho && cam === ortho) {
+      const fwd = new THREE.Vector3();
+      cam.getWorldDirection(fwd);
+      const right = new THREE.Vector3().crossVectors(fwd, cam.up).normalize();
+      const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+      const delta = target.clone().sub(controls.target);
+      const dx = delta.dot(right);
+      const dy = delta.dot(up);
+      ortho.position.addScaledVector(right, dx).addScaledVector(up, dy);
+      controls.target.addScaledVector(right, dx).addScaledVector(up, dy);
+    } else {
+      controls.target.copy(target);
+    }
+    controls.update();
+    pivotVisibleUntilRef.current = performance.now() + 1500;
+  };
+
   useEffect(() => {
     fitCamera(viewMode);
   }, [viewMode]);
+  fitCameraRef.current = () => fitCamera();
+  centerPivotRef.current = () => centerPivot();
+
+  useEffect(() => {
+    const ctrl = new SpaceMouseController({
+      onStatusChange: (st) => {
+        setSpaceMouseStatus(st);
+        if (st.connected) setSpaceMouseError(null);
+      },
+      onFitView: () => fitCameraRef.current(),
+      onResetPivot: () => centerPivotRef.current(),
+    });
+    spaceMouseRef.current = ctrl;
+    return () => {
+      ctrl.dispose();
+      spaceMouseRef.current = null;
+    };
+  }, []);
+
+  const handleToggleSpaceMouse = async () => {
+    const ctrl = spaceMouseRef.current;
+    if (!ctrl) return;
+    setSpaceMouseError(null);
+    if (spaceMouseStatus.connected && spaceMouseStatus.mode === "webhid") {
+      await ctrl.disconnect();
+      return;
+    }
+    if (!ctrl.isHidSupported()) {
+      setSpaceMouseError(
+        "WebHID wird in diesem Browser nicht unterstützt (Brave/Chrome/Edge erforderlich)."
+      );
+      return;
+    }
+    try {
+      await ctrl.connect();
+    } catch (err) {
+      setSpaceMouseError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   // Update theme background & grid reactively
   useEffect(() => {
@@ -966,6 +1061,57 @@ export function PipeViewport3D({
     scene.add(modelGroup);
     modelGroupRef.current = modelGroup;
 
+    // 3Dconnexion-style pivot indicator (directly on scene, excluded from modelGroup/fitCamera)
+    const pivotGroup = new THREE.Group();
+    pivotGroup.visible = false;
+    const pivotSphereMat = new THREE.MeshBasicMaterial({
+      color: "#10b981",
+      transparent: true,
+      opacity: 0.9,
+      depthTest: false,
+    });
+    const pivotSphere = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), pivotSphereMat);
+    pivotSphere.renderOrder = 999;
+    pivotGroup.add(pivotSphere);
+
+    const crossLen = 1.35;
+    const crossVerts = new Float32Array([
+      -crossLen, 0, 0, crossLen, 0, 0,
+      0, -crossLen, 0, 0, crossLen, 0,
+      0, 0, -crossLen, 0, 0, crossLen,
+    ]);
+    const crossGeom = new THREE.BufferGeometry();
+    crossGeom.setAttribute("position", new THREE.BufferAttribute(crossVerts, 3));
+    const pivotCrossMat = new THREE.LineBasicMaterial({
+      color: "#059669",
+      transparent: true,
+      opacity: 0.9,
+      depthTest: false,
+    });
+    const pivotCross = new THREE.LineSegments(crossGeom, pivotCrossMat);
+    pivotCross.renderOrder = 998;
+    pivotGroup.add(pivotCross);
+
+    const pivotRingMat = new THREE.MeshBasicMaterial({
+      color: "#10b981",
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+    });
+    const pivotRing = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.82, 24), pivotRingMat);
+    pivotRing.renderOrder = 998;
+    pivotGroup.add(pivotRing);
+    scene.add(pivotGroup);
+
+    const onControlsChange = () => {
+      pivotVisibleUntilRef.current = Math.max(
+        pivotVisibleUntilRef.current,
+        performance.now() + 900
+      );
+    };
+    controls.addEventListener("change", onControlsChange);
+
     // Click picking (prefer supports over pipe elements)
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -997,8 +1143,34 @@ export function PipeViewport3D({
         onSelectSupportRef.current(null);
       }
     };
+    const onDblClick = (ev: MouseEvent) => {
+      const cam = activeCamRef.current;
+      if (!cam) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, cam);
+      const hits = raycaster.intersectObjects(pickableRef.current, false);
+      if (hits.length === 0) return;
+      const hitPoint = hits[0].point;
+      if (cam === ortho) {
+        cam.getWorldDirection(smForward);
+        smRight.crossVectors(smForward, cam.up).normalize();
+        smUp.crossVectors(smRight, smForward).normalize();
+        smOffset.copy(hitPoint).sub(controls.target);
+        const dx = smOffset.dot(smRight);
+        const dy = smOffset.dot(smUp);
+        ortho.position.addScaledVector(smRight, dx).addScaledVector(smUp, dy);
+        controls.target.addScaledVector(smRight, dx).addScaledVector(smUp, dy);
+      } else {
+        controls.target.copy(hitPoint);
+      }
+      controls.update();
+      pivotVisibleUntilRef.current = performance.now() + 1500;
+    };
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     renderer.domElement.addEventListener("pointerup", onPointerUp);
+    renderer.domElement.addEventListener("dblclick", onDblClick);
 
     const resizeObserver = new ResizeObserver(() => {
       const w = container.clientWidth;
@@ -1023,11 +1195,98 @@ export function PipeViewport3D({
     const axisY = new THREE.Vector3();
     const axisZ = new THREE.Vector3();
 
+    // SpaceMouse temporaries (avoid per-frame allocations)
+    const smOffset = new THREE.Vector3();
+    const smForward = new THREE.Vector3();
+    const smRight = new THREE.Vector3();
+    const smUp = new THREE.Vector3();
+    const smSpherical = new THREE.Spherical();
+    let lastTime = performance.now();
+
     let rafId = 0;
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      const now = performance.now();
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0), 0.05);
+      lastTime = now;
+
       const cam = activeCamRef.current ?? persp;
+      const sm = spaceMouseRef.current;
+      if (sm && dt > 0) {
+        const axes = sm.pollAxes();
+        const active =
+          axes.tx !== 0 ||
+          axes.ty !== 0 ||
+          axes.tz !== 0 ||
+          axes.rx !== 0 ||
+          axes.ry !== 0 ||
+          axes.rz !== 0;
+        if (active) {
+          pivotVisibleUntilRef.current = Math.max(pivotVisibleUntilRef.current, now + 900);
+          cam.getWorldDirection(smForward);
+          smRight.crossVectors(smForward, cam.up).normalize();
+          smUp.crossVectors(smRight, smForward).normalize();
+
+          if (cam === persp) {
+            smOffset.copy(persp.position).sub(controls.target);
+            if (axes.ty !== 0) {
+              const dist = Math.max(0.35, Math.min(180, smOffset.length() * Math.exp(-axes.ty * 1.45 * dt)));
+              smOffset.setLength(dist);
+            }
+            if (axes.rz !== 0 || axes.rx !== 0) {
+              smSpherical.setFromVector3(smOffset);
+              smSpherical.theta += axes.rz * 1.7 * dt;
+              smSpherical.phi = Math.max(
+                0.08,
+                Math.min(Math.PI - 0.08, smSpherical.phi - axes.rx * 1.35 * dt)
+              );
+              smOffset.setFromSpherical(smSpherical);
+            }
+            persp.position.copy(controls.target).add(smOffset);
+            if (axes.tx !== 0 || axes.tz !== 0) {
+              const panScale = smOffset.length() * 0.85 * dt;
+              const dx = -axes.tx * panScale;
+              const dz = axes.tz * panScale;
+              persp.position.addScaledVector(smRight, dx).addScaledVector(smUp, dz);
+              controls.target.addScaledVector(smRight, dx).addScaledVector(smUp, dz);
+            }
+          } else {
+            if (axes.ty !== 0) {
+              ortho.zoom = Math.max(0.15, Math.min(25, ortho.zoom * Math.exp(axes.ty * 1.45 * dt)));
+              ortho.updateProjectionMatrix();
+            }
+            if (axes.tx !== 0 || axes.tz !== 0) {
+              const panScale = (orthoHalfHRef.current / ortho.zoom) * 1.5 * dt;
+              const dx = -axes.tx * panScale;
+              const dz = axes.tz * panScale;
+              ortho.position.addScaledVector(smRight, dx).addScaledVector(smUp, dz);
+              controls.target.addScaledVector(smRight, dx).addScaledVector(smUp, dz);
+            }
+          }
+        }
+      }
+
       controls.update();
+
+      // Update 3D pivot indicator (screen-constant size + smooth fade-out)
+      const remaining = pivotVisibleUntilRef.current - now;
+      if (remaining > 0) {
+        pivotGroup.visible = true;
+        pivotGroup.position.copy(controls.target);
+        pivotRing.lookAt(cam.position);
+        const scale =
+          cam === persp
+            ? persp.position.distanceTo(controls.target) * 0.016
+            : (orthoHalfHRef.current / ortho.zoom) * 0.032;
+        pivotGroup.scale.setScalar(Math.max(scale, 0.01));
+        const alpha = remaining < 350 ? Math.max(0, remaining / 350) : 1;
+        pivotSphereMat.opacity = 0.9 * alpha;
+        pivotCrossMat.opacity = 0.9 * alpha;
+        pivotRingMat.opacity = 0.85 * alpha;
+      } else {
+        pivotGroup.visible = false;
+      }
+
       renderer.render(scene, cam);
 
       const w = container.clientWidth;
@@ -1081,6 +1340,9 @@ export function PipeViewport3D({
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("dblclick", onDblClick);
+      controls.removeEventListener("change", onControlsChange);
+      disposeObjectTree(pivotGroup);
       disposeObjectTree(modelGroup);
       controls.dispose();
       renderer.dispose();
@@ -1613,6 +1875,31 @@ export function PipeViewport3D({
         </div>
         <button type="button" className="btn-ghost" onClick={() => fitCamera()}>
           Zoom Fit
+        </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => centerPivot()}
+          title="Dreh-/Translationszentrum auf Auswahl oder Modellmitte setzen (Doppelklick auf Rohr/Lager setzt Pivot frei)"
+        >
+          ⊙ Pivot
+        </button>
+        <button
+          type="button"
+          className={`btn-ghost btn-spacemouse ${spaceMouseStatus.connected ? "connected" : ""}`}
+          onClick={() => void handleToggleSpaceMouse()}
+          title={
+            spaceMouseError
+              ? `SpaceMouse-Fehler: ${spaceMouseError}`
+              : spaceMouseStatus.connected
+              ? `Verbunden (${spaceMouseStatus.mode === "webhid" ? "WebHID" : "Gamepad"}): ${spaceMouseStatus.deviceName} · Doppelklick: Pivot · Taste 1: Zoom Fit · Taste 2: Pivot zentrieren — Klicken zum Trennen`
+              : "3Dconnexion SpaceMouse verbinden (WebHID in Brave/Chrome/Edge + Gamepad-Fallback) · Doppelklick setzt Pivot · Taste 1: Zoom Fit · Taste 2: Pivot"
+          }
+        >
+          <span
+            className={`status-led ${spaceMouseStatus.connected ? "online" : "offline"}`}
+          />
+          SpaceMouse
         </button>
       </div>
 

@@ -146,6 +146,16 @@ button:disabled {
   box-shadow: var(--shadow);
 }
 
+.btn-spacemouse {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-spacemouse.connected {
+  border-color: var(--pass);
+}
+
 .solver-pill {
   display: inline-flex;
   align-items: center;
