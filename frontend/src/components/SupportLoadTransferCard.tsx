@@ -753,11 +753,22 @@ export function SupportLoadTransferCard({
         </div>
       )}
 
-      {envCheck?.allowable_force_n && (
+      {(envCheck?.allowable_force_n || envCheck?.allowable_moment_nm) && (
         <div className="inspect-block">
-          <div className="inspect-check-row" style={{ borderTop: "none" }}>
+          <div className="inspect-check-row" style={{ borderTop: "none", flexWrap: "wrap", gap: 4 }}>
             <span>
-              Zul. F: ({envCheck.allowable_force_n.map((v) => (v / 1e3).toFixed(1)).join(" / ")}) kN
+              {envCheck.allowable_force_n && (
+                <>
+                  Zul. F: (
+                  {envCheck.allowable_force_n.map((v) => (v / 1e3).toFixed(1)).join(" / ")}) kN
+                </>
+              )}
+              {envCheck.allowable_moment_nm && (
+                <>
+                  {envCheck.allowable_force_n ? " · " : ""}Zul. M: (
+                  {envCheck.allowable_moment_nm.map((v) => (v / 1e3).toFixed(1)).join(" / ")}) kNm
+                </>
+              )}
             </span>
             <span className={envCheck.status === "FAIL" ? "txt-fail" : "txt-pass"}>
               η = {(envCheck.utilization * 100).toFixed(1)} % ({envCheck.load_case_id})

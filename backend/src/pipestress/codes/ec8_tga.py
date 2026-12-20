@@ -6,7 +6,13 @@ import math
 
 from pipestress.catalog import CatalogStore
 from pipestress.meshing import FEMesh
-from pipestress.model import PipingProject, PointLoadCase, ResultSet, StraightPipeSegment
+from pipestress.model import (
+    PipingProject,
+    PointLoadCase,
+    ResultSet,
+    SnowLoadCase,
+    StraightPipeSegment,
+)
 
 from .common import (
     assemble_report,
@@ -100,6 +106,8 @@ class EC8TGAChecker:
             notes.append(f"Thermoschock-Wandgradient ΔT1 = {grad_t1_k:.1f} K berücksichtigt.")
 
         for elem in mesh.elements:
+            if elem.is_compensator:
+                continue
             sec = catalog.get_section(elem.section_id)
             mat = catalog.get_material(elem.material_id)
             f_c = mat.f_allow_at(project.ref_temperature_c)
@@ -222,7 +230,9 @@ class EC8TGAChecker:
                 check_lc_ids = list(gravity_ids)
                 if is_ibeam:
                     check_lc_ids.extend(
-                        lc.id for lc in project.load_cases if isinstance(lc, PointLoadCase)
+                        lc.id
+                        for lc in project.load_cases
+                        if isinstance(lc, (PointLoadCase, SnowLoadCase))
                     )
                 max_uz = 0.0
                 for d_id in check_lc_ids:

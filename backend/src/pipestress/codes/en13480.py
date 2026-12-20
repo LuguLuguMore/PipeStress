@@ -60,6 +60,12 @@ class EN13480Checker:
             notes.append(f"Thermoschock-Wandgradient ΔT1 = {grad_t1_k:.1f} K berücksichtigt.")
 
         for elem in mesh.elements:
+            if elem.is_compensator:
+                notes.append(
+                    f"Axialkompensator '{elem.segment_id}': Druckstoß-/Pressure-Thrust "
+                    "auf angrenzende Rohre und Festpunkte nachgewiesen."
+                )
+                continue
             sec = catalog.get_section(elem.section_id)
             mat = catalog.get_material(elem.material_id)
             f_c = mat.f_allow_at(project.ref_temperature_c)

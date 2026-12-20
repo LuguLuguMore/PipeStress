@@ -34,17 +34,27 @@ from pipestress.model import (
     NodalDisplacement,
     PipingProject,
     PointLoadCase,
+    PressureLoadCase,
     ResultSet,
     SeismicSpectrumLoadCase,
     SeismicStaticLoadCase,
+    SnowLoadCase,
     StartupShutdownLoadCase,
     SupportReaction,
     ThermalLoadCase,
     WaterHammerLoadCase,
+    WindLoadCase,
 )
 
 from .linear_beam import _combine_results
-from .transient_loads import compute_water_hammer_nodal_forces, startup_shutdown_temperatures
+from .transient_loads import (
+    compensator_equivalent_section,
+    compute_compensator_pressure_thrust,
+    compute_snow_element_load,
+    compute_water_hammer_nodal_forces,
+    compute_wind_element_load,
+    startup_shutdown_temperatures,
+)
 
 G_STD = 9.80665
 
@@ -121,33 +131,36 @@ class CodeAsterGenerator:
         job_id = job_id or f"job_{uuid.uuid4().hex[:12]}"
         job_dir.mkdir(parents=True, exist_ok=True)
 
-        # Group beam elements by (section_id, material_id, flex_k, stiff_mult, rho_eff_rounded)
-        prop_groups: dict[tuple[str, str, float, float, float], list[int]] = {}
+        # Group beam elements by (section_id, material_id, flex_k, stiff_mult, rho_eff, comp_idx)
+        prop_groups: dict[tuple[str, str, float, float, float, int], list[int]] = {}
         for elem in mesh.elements:
             sec = catalog.get_section(elem.section_id)
             m_lin_eff = elem.mass_per_length_kg_m + (
                 elem.extra_point_mass_kg / elem.length if elem.length > 1e-12 else 0.0
             )
             rho_eff = m_lin_eff / sec.area_m2
+            comp_key = elem.index if elem.is_compensator else -1
             key = (
                 elem.section_id,
                 elem.material_id,
                 round(elem.flexibility_factor, 6),
                 round(elem.stiffness_multiplier, 6),
                 round(rho_eff, 2),
+                comp_key,
             )
             prop_groups.setdefault(key, []).append(elem.index)
 
         cell_groups: dict[str, list[int]] = {}
-        prop_group_info: list[tuple[str, str, str, float, float, float]] = []
+        prop_group_info: list[tuple[str, str, str, float, float, float, int]] = []
         beam_group_names: list[str] = []
-        for g_idx, ((sec_id, mat_id, flex_k, stiff_mult, rho_eff), indices) in enumerate(
-            prop_groups.items()
-        ):
+        for g_idx, (
+            (sec_id, mat_id, flex_k, stiff_mult, rho_eff, comp_key),
+            indices,
+        ) in enumerate(prop_groups.items()):
             g_name = f"EGRP_{g_idx}"
             cell_groups[g_name] = indices
             beam_group_names.append(g_name)
-            prop_group_info.append((g_name, sec_id, mat_id, flex_k, stiff_mult, rho_eff))
+            prop_group_info.append((g_name, sec_id, mat_id, flex_k, stiff_mult, rho_eff, comp_key))
 
         # 0D POI1 elements for linear springs, nonlinear contact/friction, and buried soil springs
         poi1_elements: list[dict[str, Any]] = []
@@ -266,6 +279,8 @@ class CodeAsterGenerator:
 
         point_load_groups: dict[str, str] = {}
         water_hammer_groups: dict[str, list[tuple[str, tuple[float, float, float]]]] = {}
+        pressure_thrust_groups: dict[str, list[tuple[str, tuple[float, float, float]]]] = {}
+        dist_load_groups: dict[str, list[tuple[str, tuple[float, float, float]]]] = {}
         for lc in project.load_cases:
             if isinstance(lc, PointLoadCase):
                 for p_idx, p_load in enumerate(lc.loads):
@@ -281,6 +296,38 @@ class CodeAsterGenerator:
                     node_groups[gn] = [n_idx]
                     entries.append((gn, (float(f_vec[0]), float(f_vec[1]), float(f_vec[2]))))
                 water_hammer_groups[lc.id] = entries
+            elif isinstance(lc, PressureLoadCase):
+                pt_forces = compute_compensator_pressure_thrust(mesh, lc.internal_pressure_pa)
+                if pt_forces:
+                    entries = []
+                    for k_idx, (n_idx, f_vec) in enumerate(sorted(pt_forces.items())):
+                        gn = f"N_PT_{_safe_name(lc.id)}_{k_idx}"
+                        node_groups[gn] = [n_idx]
+                        entries.append((gn, (float(f_vec[0]), float(f_vec[1]), float(f_vec[2]))))
+                    pressure_thrust_groups[lc.id] = entries
+            elif isinstance(lc, (WindLoadCase, SnowLoadCase)):
+                vec_buckets: dict[tuple[float, float, float], list[int]] = {}
+                for elem in mesh.elements:
+                    sec = catalog.get_section(elem.section_id)
+                    q_vec = (
+                        compute_wind_element_load(mesh, elem, sec, lc)
+                        if isinstance(lc, WindLoadCase)
+                        else compute_snow_element_load(mesh, elem, lc)
+                    )
+                    if float(np.linalg.norm(q_vec)) < 1e-6:
+                        continue
+                    v_key = (
+                        round(float(q_vec[0]), 4),
+                        round(float(q_vec[1]), 4),
+                        round(float(q_vec[2]), 4),
+                    )
+                    vec_buckets.setdefault(v_key, []).append(elem.index)
+                dl_entries: list[tuple[str, tuple[float, float, float]]] = []
+                for k_idx, (v_key, el_indices) in enumerate(vec_buckets.items()):
+                    gn = f"DL_{_safe_name(lc.id)}_{k_idx}"
+                    cell_groups[gn] = el_indices
+                    dl_entries.append((gn, v_key))
+                dist_load_groups[lc.id] = dl_entries
 
         mesh_payload = {
             "nodes": [{"index": n.index, "coords": list(n.coords)} for n in mesh.nodes],
@@ -307,6 +354,8 @@ class CodeAsterGenerator:
             support_node_groups,
             point_load_groups,
             water_hammer_groups,
+            pressure_thrust_groups,
+            dist_load_groups,
         )
         comm_path = job_dir / "model.comm"
         comm_path.write_text(comm_text, encoding="utf-8")
@@ -329,13 +378,15 @@ class CodeAsterGenerator:
         mesh: FEMesh,
         catalog: CatalogStore,
         beam_group_names: list[str],
-        prop_group_info: list[tuple[str, str, str, float, float, float]],
+        prop_group_info: list[tuple[str, str, str, float, float, float, int]],
         spring_groups: list[tuple[str, list[float]]],
         contact_infos: list[_ContactSupportInfo],
         soil_infos: list[_SoilSpringInfo],
         support_node_groups: dict[str, str],
         point_load_groups: dict[str, str],
         water_hammer_groups: dict[str, list[tuple[str, tuple[float, float, float]]]],
+        pressure_thrust_groups: dict[str, list[tuple[str, tuple[float, float, float]]]],
+        dist_load_groups: dict[str, list[tuple[str, tuple[float, float, float]]]],
     ) -> tuple[str, list[tuple[int, str]]]:
         export_files: list[tuple[int, str]] = []
         beam_tuple = ", ".join(f"'{g}'" for g in beam_group_names)
@@ -374,10 +425,20 @@ class CodeAsterGenerator:
         lines.append("elem_props = AFFE_CARA_ELEM(")
         lines.append("    MODELE=model,")
         lines.append("    POUTRE=(")
-        for g_name, sec_id, mat_id, flex_k, _, _ in prop_group_info:
+        for g_name, sec_id, mat_id, flex_k, _, _, comp_key in prop_group_info:
             sec = catalog.get_section(sec_id)
             mat = catalog.get_material(mat_id)
-            if sec.profile_shape != "pipe" or abs(flex_k - 1.0) > 1e-6:
+            if comp_key >= 0:
+                comp_el = mesh.elements[comp_key]
+                e_ref = mat.E_at(project.ref_temperature_c)
+                a_eq, iy_eq, iz_eq, j_eq = compensator_equivalent_section(comp_el, e_ref)
+                lines.append(
+                    f"        _F(GROUP_MA='{g_name}', SECTION='GENERALE', "
+                    f"CARA=('A', 'IY', 'IZ', 'JX', 'AY', 'AZ'), "
+                    f"VALE=({a_eq:.8e}, {iy_eq:.8e}, {iz_eq:.8e}, "
+                    f"{j_eq:.8e}, 1.00000000e+00, 1.00000000e+00)),"
+                )
+            elif sec.profile_shape != "pipe" or abs(flex_k - 1.0) > 1e-6:
                 iy_eff = sec.Iy_m4 / flex_k
                 iz_eff = sec.Iz_m4 / flex_k
                 # code_aster SECTION='GENERALE' expects AY = AZ = A/As = 1/kappa
@@ -433,10 +494,11 @@ class CodeAsterGenerator:
         lines.extend([")", ""])
 
         # Material definitions (ELAS_FO on beams with effective density for fluid + insulation)
-        mat_concepts: dict[tuple[str, float, float], str] = {}
+        mat_concepts: dict[tuple[str, float, float, bool], str] = {}
         mat_idx = 0
-        for _, _, mat_id, _, stiff_mult, rho_eff in prop_group_info:
-            key = (mat_id, stiff_mult, rho_eff)
+        for _, _, mat_id, _, stiff_mult, rho_eff, comp_key in prop_group_info:
+            is_comp = comp_key >= 0
+            key = (mat_id, stiff_mult, rho_eff, is_comp)
             if key in mat_concepts:
                 continue
             mat = catalog.get_material(mat_id)
@@ -448,12 +510,24 @@ class CodeAsterGenerator:
             mat_idx += 1
             mat_concepts[key] = concept
 
-            e_pts = ", ".join(
-                f"{t:.4f}, {e * stiff_mult:.8e}" for t, e in sorted(mat.e_curve, key=lambda p: p[0])
-            )
-            a_pts = ", ".join(
-                f"{t:.4f}, {a:.8e}" for t, a in sorted(mat.alpha_curve, key=lambda p: p[0])
-            )
+            if is_comp:
+                e_ref = mat.E_at(project.ref_temperature_c) * stiff_mult
+                e_pts = (
+                    f"{project.ref_temperature_c - 100:.4f}, {e_ref:.8e}, "
+                    f"{project.ref_temperature_c + 400:.4f}, {e_ref:.8e}"
+                )
+                a_pts = (
+                    f"{project.ref_temperature_c - 100:.4f}, 0.0, "
+                    f"{project.ref_temperature_c + 400:.4f}, 0.0"
+                )
+            else:
+                e_pts = ", ".join(
+                    f"{t:.4f}, {e * stiff_mult:.8e}"
+                    for t, e in sorted(mat.e_curve, key=lambda p: p[0])
+                )
+                a_pts = ", ".join(
+                    f"{t:.4f}, {a:.8e}" for t, a in sorted(mat.alpha_curve, key=lambda p: p[0])
+                )
             lines.append(
                 f"{e_fn} = DEFI_FONCTION(NOM_PARA='TEMP', VALE=({e_pts}), "
                 "PROL_DROITE='CONSTANT', PROL_GAUCHE='CONSTANT')"
@@ -542,8 +616,8 @@ class CodeAsterGenerator:
             lines.append("    MAILLAGE=mesh,")
             lines.append("    MODELE=model,")
             lines.append("    AFFE=(")
-            for g_name, _, mat_id, _, stiff_mult, rho_eff in prop_group_info:
-                concept = mat_concepts[(mat_id, stiff_mult, rho_eff)]
+            for g_name, _, mat_id, _, stiff_mult, rho_eff, comp_key in prop_group_info:
+                concept = mat_concepts[(mat_id, stiff_mult, rho_eff, comp_key >= 0)]
                 lines.append(f"        _F(GROUP_MA='{g_name}', MATER={concept}),")
             if include_nl:
                 for c in contact_infos:
@@ -697,6 +771,10 @@ class CodeAsterGenerator:
                 )
             elif isinstance(lc, WaterHammerLoadCase):
                 has_mech = bool(water_hammer_groups.get(lc.id))
+            elif isinstance(lc, PressureLoadCase):
+                has_mech = bool(pressure_thrust_groups.get(lc.id))
+            elif isinstance(lc, (WindLoadCase, SnowLoadCase)):
+                has_mech = bool(dist_load_groups.get(lc.id))
             else:
                 has_mech = False
             lc_uses_nl = use_nl and (has_mech or has_thermal)
@@ -761,6 +839,40 @@ class CodeAsterGenerator:
                     for gn, (fx, fy, fz) in wh_entries:
                         lines.append(
                             f"        _F(GROUP_NO='{gn}', FX={fx:.8e}, FY={fy:.8e}, FZ={fz:.8e}),"
+                        )
+                    lines.append("    ),")
+                    lines.append(")")
+                    excit_entries.append(
+                        f"_F(CHARGE=load_{lc_idx}, FONC_MULT=ramp)"
+                        if lc_uses_nl
+                        else f"_F(CHARGE=load_{lc_idx})"
+                    )
+            elif isinstance(lc, PressureLoadCase):
+                pt_entries = pressure_thrust_groups.get(lc.id, [])
+                if pt_entries:
+                    lines.append(f"load_{lc_idx} = AFFE_CHAR_MECA(")
+                    lines.append("    MODELE=model,")
+                    lines.append("    FORCE_NODALE=(")
+                    for gn, (fx, fy, fz) in pt_entries:
+                        lines.append(
+                            f"        _F(GROUP_NO='{gn}', FX={fx:.8e}, FY={fy:.8e}, FZ={fz:.8e}),"
+                        )
+                    lines.append("    ),")
+                    lines.append(")")
+                    excit_entries.append(
+                        f"_F(CHARGE=load_{lc_idx}, FONC_MULT=ramp)"
+                        if lc_uses_nl
+                        else f"_F(CHARGE=load_{lc_idx})"
+                    )
+            elif isinstance(lc, (WindLoadCase, SnowLoadCase)):
+                dl_entries = dist_load_groups.get(lc.id, [])
+                if dl_entries:
+                    lines.append(f"load_{lc_idx} = AFFE_CHAR_MECA(")
+                    lines.append("    MODELE=model,")
+                    lines.append("    FORCE_POUTRE=(")
+                    for gn, (fx, fy, fz) in dl_entries:
+                        lines.append(
+                            f"        _F(GROUP_MA='{gn}', FX={fx:.8e}, FY={fy:.8e}, FZ={fz:.8e}),"
                         )
                     lines.append("    ),")
                     lines.append(")")

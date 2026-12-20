@@ -17,9 +17,11 @@ from .loads import (
     PressureLoadCase,
     SeismicSpectrumLoadCase,
     SeismicStaticLoadCase,
+    SnowLoadCase,
     StartupShutdownLoadCase,
     ThermalLoadCase,
     WaterHammerLoadCase,
+    WindLoadCase,
 )
 from .project import PipingProject
 from .results import (
@@ -57,6 +59,7 @@ __all__ = [
     "Segment",
     "SeismicSpectrumLoadCase",
     "SeismicStaticLoadCase",
+    "SnowLoadCase",
     "StartupShutdownLoadCase",
     "StraightPipeSegment",
     "Support",
@@ -64,4 +67,5 @@ __all__ = [
     "SupportType",
     "ThermalLoadCase",
     "WaterHammerLoadCase",
+    "WindLoadCase",
 ]

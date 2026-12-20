@@ -221,6 +221,65 @@ function buildIBeam(
   return buildExtrudedBeam(shape, p1, p2, material, true, 4);
 }
 
+function buildCompensatorBellows(
+  p1: THREE.Vector3,
+  p2: THREE.Vector3,
+  outerRadius: number
+): THREE.Group | null {
+  const dir = new THREE.Vector3().subVectors(p2, p1);
+  const length = dir.length();
+  if (length < 1e-6) return null;
+
+  const grp = new THREE.Group();
+  const flangeMat = new THREE.MeshStandardMaterial({
+    color: "#334155",
+    roughness: 0.35,
+    metalness: 0.65,
+  });
+  const bellowsMat = new THREE.MeshStandardMaterial({
+    color: "#94a3b8",
+    roughness: 0.25,
+    metalness: 0.85,
+  });
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: "#e2e8f0",
+    roughness: 0.22,
+    metalness: 0.9,
+  });
+
+  // Twin end flanges (extruded along local +Z)
+  const flangeT = Math.min(length * 0.14, 0.032);
+  const flangeGeom = new THREE.CylinderGeometry(outerRadius * 1.45, outerRadius * 1.45, flangeT, 22);
+  flangeGeom.rotateX(Math.PI / 2);
+  const f1 = new THREE.Mesh(flangeGeom, flangeMat);
+  f1.position.z = flangeT * 0.5;
+  const f2 = new THREE.Mesh(flangeGeom.clone(), flangeMat.clone());
+  f2.position.z = length - flangeT * 0.5;
+  grp.add(f1, f2);
+
+  // Inner sleeve
+  const innerLen = Math.max(length - 2 * flangeT, length * 0.2);
+  const coreGeom = new THREE.CylinderGeometry(outerRadius * 1.05, outerRadius * 1.05, innerLen, 20);
+  coreGeom.rotateX(Math.PI / 2);
+  const core = new THREE.Mesh(coreGeom, bellowsMat);
+  core.position.z = length * 0.5;
+  grp.add(core);
+
+  // 6 corrugated stainless-steel bellows convolutions
+  const nRings = 6;
+  const pitch = innerLen / nRings;
+  const ringGeom = new THREE.TorusGeometry(outerRadius * 1.15, Math.min(pitch * 0.36, outerRadius * 0.18), 10, 22);
+  for (let i = 0; i < nRings; i++) {
+    const ring = new THREE.Mesh(ringGeom.clone(), ringMat.clone());
+    ring.position.z = flangeT + pitch * (i + 0.5);
+    grp.add(ring);
+  }
+  ringGeom.dispose();
+
+  orientExtrusion(grp, p1, p2);
+  return grp;
+}
+
 function disposeObjectTree(obj: THREE.Object3D): void {
   obj.traverse((child) => {
     if (
@@ -1137,9 +1196,13 @@ export function PipeViewport3D({
         emissiveIntensity: isSelected ? 0.4 : 0.0,
       });
 
-      let beamMesh: THREE.Mesh | null = null;
+      let beamMesh: THREE.Object3D | null = null;
       if (renderStyle === "line") {
         beamMesh = buildCylinder(p1, p2, r, mat);
+      } else if (el.is_compensator) {
+        const rOut = Math.max(el.outer_diameter_m * 0.5, 0.04);
+        beamMesh = buildCompensatorBellows(p1, p2, rOut);
+        mat.dispose();
       } else if (shape === "i_beam") {
         const bw = el.width_m ?? el.outer_diameter_m;
         const bh = el.height_m ?? el.outer_diameter_m;
@@ -1158,19 +1221,21 @@ export function PipeViewport3D({
       }
 
       if (beamMesh) {
-        beamMesh.userData.elementId = el.id;
+        beamMesh.traverse((child) => {
+          child.userData.elementId = el.id;
+          if (child instanceof THREE.Mesh) pickableRef.current.push(child);
+        });
         group.add(beamMesh);
-        pickableRef.current.push(beamMesh);
       }
 
       // Skip cap spheres at open pipe ends (degree 1) so hollow wall thickness is visible!
-      // Skip corner spheres on i_beam elements to keep crisp steel flange edges.
+      // Skip corner spheres on i_beam and compensator elements.
       for (const [nid, pt] of [
         [el.node_i_id, p1],
         [el.node_j_id, p2],
       ] as [string, THREE.Vector3][]) {
         if (jointAdded.has(nid)) continue;
-        if (renderStyle === "3d" && shape === "i_beam") continue;
+        if (renderStyle === "3d" && (shape === "i_beam" || el.is_compensator)) continue;
         if (renderStyle === "3d" && shape === "pipe" && (nodeDegree.get(nid) ?? 0) < 2) continue;
         jointAdded.add(nid);
         const cornerGeom =

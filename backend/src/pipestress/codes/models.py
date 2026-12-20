@@ -38,6 +38,7 @@ class SupportCheckResult(BaseModel):
     my_nm: float
     mz_nm: float
     allowable_force_n: tuple[float, float, float] | None = None
+    allowable_moment_nm: tuple[float, float, float] | None = None
     utilization: float = 0.0
     status: CheckStatus = "PASS"
 

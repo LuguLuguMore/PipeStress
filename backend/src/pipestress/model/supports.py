@@ -63,6 +63,7 @@ class Support(BaseModel):
     restraints: DofRestraints = Field(default_factory=DofRestraints)
     friction_mu: float = Field(default=0.0, ge=0.0)
     allowable_force_n: tuple[float, float, float] | None = None
+    allowable_moment_nm: tuple[float, float, float] | None = None
 
     @model_validator(mode="after")
     def _validate_attachment(self) -> Support:

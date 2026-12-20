@@ -7,6 +7,7 @@ import {
   fetchSections,
   generateReport,
 } from "./api";
+import { LegendModal } from "./components/LegendModal";
 import { LoadCaseMatrix } from "./components/LoadCaseMatrix";
 import { PipeViewport3D, type RenderStyle, type ViewMode } from "./components/PipeViewport3D";
 import type {
@@ -73,6 +74,8 @@ export default function App() {
 
   const [jsonOpen, setJsonOpen] = useState<boolean>(false);
   const [jsonDraft, setJsonDraft] = useState<string>("");
+
+  const [legendOpen, setLegendOpen] = useState<boolean>(false);
 
   const [reportOpen, setReportOpen] = useState<boolean>(false);
   const [reportBusy, setReportBusy] = useState<boolean>(false);
@@ -145,6 +148,8 @@ export default function App() {
     (project?.load_cases.find((lc) => lc.kind === "pressure")?.internal_pressure_pa ?? 0) / 1e5;
   const whLoadCase = project?.load_cases.find((lc) => lc.kind === "water_hammer") ?? null;
   const suLoadCase = project?.load_cases.find((lc) => lc.kind === "startup_shutdown") ?? null;
+  const windLoadCase = project?.load_cases.find((lc) => lc.kind === "wind") ?? null;
+  const snowLoadCase = project?.load_cases.find((lc) => lc.kind === "snow") ?? null;
 
   const updateProjectQuickParam = (updater: (draft: PipingProject) => void) => {
     if (!project) return;
@@ -325,6 +330,10 @@ export default function App() {
             disabled={!project || !analysis}
           >
             Bericht
+          </button>
+
+          <button type="button" onClick={() => setLegendOpen(true)}>
+            Legende
           </button>
 
           <button type="button" onClick={openJsonEditor} disabled={!project}>
@@ -574,6 +583,48 @@ export default function App() {
                 }}
               />
             </div>
+
+            {windLoadCase && (
+              <div className="field">
+                <label htmlFor="wind-qp-input">Wind Staudruck q_p [kN/m²]</label>
+                <input
+                  id="wind-qp-input"
+                  type="number"
+                  min={0}
+                  step={0.05}
+                  value={((windLoadCase.dynamic_pressure_pa ?? 800) / 1e3).toFixed(2)}
+                  onChange={(e) => {
+                    const val = Math.max(0, Number(e.target.value)) * 1e3;
+                    updateProjectQuickParam((d) => {
+                      d.load_cases.forEach((lc) => {
+                        if (lc.kind === "wind") lc.dynamic_pressure_pa = val;
+                      });
+                    });
+                  }}
+                />
+              </div>
+            )}
+
+            {snowLoadCase && (
+              <div className="field">
+                <label htmlFor="snow-sk-input">Schneelast s_k [kN/m²]</label>
+                <input
+                  id="snow-sk-input"
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  value={((snowLoadCase.snow_load_pa ?? 1500) / 1e3).toFixed(2)}
+                  onChange={(e) => {
+                    const val = Math.max(0, Number(e.target.value)) * 1e3;
+                    updateProjectQuickParam((d) => {
+                      d.load_cases.forEach((lc) => {
+                        if (lc.kind === "snow") lc.snow_load_pa = val;
+                      });
+                    });
+                  }}
+                />
+              </div>
+            )}
 
             {whLoadCase && (
               <>
@@ -1237,6 +1288,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <LegendModal open={legendOpen} onClose={() => setLegendOpen(false)} />
 
       {jsonOpen && (
         <div className="modal-backdrop" onClick={() => setJsonOpen(false)}>

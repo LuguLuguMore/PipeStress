@@ -27,13 +27,22 @@ from pipestress.model import (
     ResultSet,
     SeismicSpectrumLoadCase,
     SeismicStaticLoadCase,
+    SnowLoadCase,
     StartupShutdownLoadCase,
     SupportReaction,
     ThermalLoadCase,
     WaterHammerLoadCase,
+    WindLoadCase,
 )
 
-from .transient_loads import compute_water_hammer_nodal_forces, startup_shutdown_temperatures
+from .transient_loads import (
+    compensator_equivalent_section,
+    compute_compensator_pressure_thrust,
+    compute_snow_element_load,
+    compute_water_hammer_nodal_forces,
+    compute_wind_element_load,
+    startup_shutdown_temperatures,
+)
 
 G_STD = 9.80665
 DOF_PER_NODE = 6
@@ -322,11 +331,15 @@ class LinearBeamSolver:
 
             e_mod = mat.E_at(eval_temp_c) * elem.stiffness_multiplier
             g_mod = mat.G_at(eval_temp_c) * elem.stiffness_multiplier
-            area = section.area_m2
-            iy_eff = section.Iy_m4 / elem.flexibility_factor
-            iz_eff = section.Iz_m4 / elem.flexibility_factor
-            j_tors = section.J_m4
-            kappa = section.shear_factor(mat.poisson)
+            if elem.is_compensator:
+                area, iy_eff, iz_eff, j_tors = compensator_equivalent_section(elem, e_mod)
+                kappa = 1.0e4
+            else:
+                area = section.area_m2
+                iy_eff = section.Iy_m4 / elem.flexibility_factor
+                iz_eff = section.Iz_m4 / elem.flexibility_factor
+                j_tors = section.J_m4
+                kappa = section.shear_factor(mat.poisson)
 
             r_mat, length = _element_rotation_matrix(
                 node_coords[elem.node_i], node_coords[elem.node_j], elem.ref_vector
@@ -375,18 +388,36 @@ class LinearBeamSolver:
                     f_global[dofs[:3]] += half_f
                     f_global[dofs[6:9]] += half_f
             elif isinstance(lc, ThermalLoadCase):
-                t_def = project.ref_temperature_c
-                t_ref = lc.ref_temperature_c if lc.ref_temperature_c is not None else t_def
-                t_op = lc.operating_temperature_c
-                eps_th = mat.alpha_at(t_op) * (t_op - t_def) - mat.alpha_at(t_ref) * (t_ref - t_def)
-                f_th = e_mod * area * eps_th
-                f_loc_th = _thermal_load_local(f_th)
+                if not elem.is_compensator:
+                    t_def = project.ref_temperature_c
+                    t_ref = lc.ref_temperature_c if lc.ref_temperature_c is not None else t_def
+                    t_op = lc.operating_temperature_c
+                    eps_th = (
+                        mat.alpha_at(t_op) * (t_op - t_def)
+                        - mat.alpha_at(t_ref) * (t_ref - t_def)
+                    )
+                    f_th = e_mod * area * eps_th
+                    f_loc_th = _thermal_load_local(f_th)
             elif isinstance(lc, StartupShutdownLoadCase):
-                t_def = project.ref_temperature_c
-                t_ref, t_op = startup_shutdown_temperatures(lc)
-                eps_th = mat.alpha_at(t_op) * (t_op - t_def) - mat.alpha_at(t_ref) * (t_ref - t_def)
-                f_th = e_mod * area * eps_th
-                f_loc_th = _thermal_load_local(f_th)
+                if not elem.is_compensator:
+                    t_def = project.ref_temperature_c
+                    t_ref, t_op = startup_shutdown_temperatures(lc)
+                    eps_th = (
+                        mat.alpha_at(t_op) * (t_op - t_def)
+                        - mat.alpha_at(t_ref) * (t_ref - t_def)
+                    )
+                    f_th = e_mod * area * eps_th
+                    f_loc_th = _thermal_load_local(f_th)
+            elif isinstance(lc, WindLoadCase):
+                q_glob = compute_wind_element_load(mesh, elem, section, lc)
+                if float(np.linalg.norm(q_glob)) > 1e-9:
+                    q_loc = r_mat @ q_glob
+                    f_loc_dist = _distributed_load_local(length, q_loc)
+            elif isinstance(lc, SnowLoadCase):
+                q_glob = compute_snow_element_load(mesh, elem, lc)
+                if float(np.linalg.norm(q_glob)) > 1e-9:
+                    q_loc = r_mat @ q_glob
+                    f_loc_dist = _distributed_load_local(length, q_loc)
 
             f_elem_glob = t_mat.T @ (f_loc_dist + f_loc_th)
             f_global[dofs] += f_elem_glob
@@ -405,10 +436,16 @@ class LinearBeamSolver:
                 base = n_idx * DOF_PER_NODE
                 f_global[base : base + 3] += f_vec
         elif isinstance(lc, PressureLoadCase):
-            warnings.append(
-                f"PressureLoadCase '{lc.id}': axial Bourdon/pressure-thrust beam effects "
-                "are not applied in LinearBeamSolver (handled in code checks / CodeAsterSolver)."
-            )
+            pt_forces = compute_compensator_pressure_thrust(mesh, lc.internal_pressure_pa)
+            if pt_forces:
+                for n_idx, f_vec in pt_forces.items():
+                    base = n_idx * DOF_PER_NODE
+                    f_global[base : base + 3] += f_vec
+            else:
+                warnings.append(
+                    f"PressureLoadCase '{lc.id}': axial Bourdon/pressure-thrust beam effects "
+                    "not applied in LinearBeamSolver (handled in code checks / CodeAsterSolver)."
+                )
 
         # Apply supports (rigid restraints and linear springs)
         rigid_dofs: set[int] = set()

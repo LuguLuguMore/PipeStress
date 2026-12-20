@@ -41,9 +41,11 @@ from pipestress.model import (
     ResultSet,
     SeismicSpectrumLoadCase,
     SeismicStaticLoadCase,
+    SnowLoadCase,
     StartupShutdownLoadCase,
     ThermalLoadCase,
     WaterHammerLoadCase,
+    WindLoadCase,
 )
 from pipestress.reporting import (
     ReportMetadata,
@@ -52,7 +54,10 @@ from pipestress.reporting import (
 )
 from pipestress.solvers import CodeAsterSolver, LinearBeamSolver
 from pipestress.solvers.transient_loads import (
+    compute_compensator_pressure_thrust,
+    compute_snow_element_load,
     compute_water_hammer_nodal_forces,
+    compute_wind_element_load,
     startup_shutdown_temperatures,
 )
 
@@ -104,6 +109,7 @@ class MeshElementDTO(BaseModel):
     is_bend: bool
     has_soil: bool = False
     is_structural: bool = False
+    is_compensator: bool = False
 
 
 class MeshSupportDTO(BaseModel):
@@ -114,6 +120,7 @@ class MeshSupportDTO(BaseModel):
     restraints: DofRestraints
     friction_mu: float = 0.0
     allowable_force_n: tuple[float, float, float] | None = None
+    allowable_moment_nm: tuple[float, float, float] | None = None
 
 
 class MeshGeometryDTO(BaseModel):
@@ -477,6 +484,22 @@ def _compute_applied_loads(
 
         elif isinstance(lc, PressureLoadCase):
             p_bar = lc.internal_pressure_pa / 1e5
+            pt_forces = compute_compensator_pressure_thrust(mesh, lc.internal_pressure_pa)
+            for n_idx, f_vec in sorted(pt_forces.items()):
+                fx, fy, fz = float(f_vec[0]), float(f_vec[1]), float(f_vec[2])
+                f_mag = math.sqrt(fx * fx + fy * fy + fz * fz)
+                node = node_by_idx[n_idx]
+                nodal_loads.append(
+                    AppliedNodalLoadDTO(
+                        node_id=node.id,
+                        coords=node.coords,
+                        force_n=(fx, fy, fz),
+                        label=f"Pressure Thrust {f_mag / 1e3:.2f} kN",
+                    )
+                )
+                tot_fx += fx
+                tot_fy += fy
+                tot_fz += fz
             for elem in mesh.elements:
                 p_i = node_by_idx[elem.node_i].coords
                 p_j = node_by_idx[elem.node_j].coords
@@ -494,7 +517,59 @@ def _compute_applied_loads(
                         label=f"p_i = {p_bar:.1f} bar",
                     )
                 )
-            summary = f"Innendruck p_i = {p_bar:.1f} bar (radial / Normnachweis)"
+            if pt_forces:
+                f_one = math.sqrt(sum(v * v for v in next(iter(pt_forces.values())))) / 1e3
+                summary = (
+                    f"Innendruck p_i = {p_bar:.1f} bar + Kompensator-Druckschub "
+                    f"±{f_one:.1f} kN"
+                )
+            else:
+                summary = f"Innendruck p_i = {p_bar:.1f} bar (radial / Normnachweis)"
+
+        elif isinstance(lc, (WindLoadCase, SnowLoadCase)):
+            for elem in mesh.elements:
+                sec = _catalog.get_section(elem.section_id)
+                q_vec = (
+                    compute_wind_element_load(mesh, elem, sec, lc)
+                    if isinstance(lc, WindLoadCase)
+                    else compute_snow_element_load(mesh, elem, lc)
+                )
+                qx, qy, qz = float(q_vec[0]), float(q_vec[1]), float(q_vec[2])
+                q_mag = math.sqrt(qx * qx + qy * qy + qz * qz)
+                if q_mag < 1e-6:
+                    continue
+                p_i = node_by_idx[elem.node_i].coords
+                p_j = node_by_idx[elem.node_j].coords
+                dx, dy, dz = p_j[0] - p_i[0], p_j[1] - p_i[1], p_j[2] - p_i[2]
+                length = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+                mid = (0.5 * (p_i[0] + p_j[0]), 0.5 * (p_i[1] + p_j[1]), 0.5 * (p_i[2] + p_j[2]))
+                tan = (dx / length, dy / length, dz / length)
+                prefix = "q_W" if isinstance(lc, WindLoadCase) else "q_S"
+                element_loads.append(
+                    AppliedElementLoadDTO(
+                        element_id=elem.id,
+                        midpoint=mid,
+                        tangent=tan,
+                        load_kind="distributed_force",
+                        vector_n_per_m=(qx, qy, qz),
+                        scalar_value=q_mag,
+                        label=f"{prefix} = {q_mag / 1e3:.2f} kN/m",
+                    )
+                )
+                tot_fx += qx * elem.length
+                tot_fy += qy * elem.length
+                tot_fz += qz * elem.length
+            tot_mag = math.sqrt(tot_fx * tot_fx + tot_fy * tot_fy + tot_fz * tot_fz)
+            if isinstance(lc, WindLoadCase):
+                summary = (
+                    f"Wind (q_p={lc.dynamic_pressure_pa / 1e3:.2f} kN/m², "
+                    f"c_f={lc.drag_coeff:.2f}): ΣF = {tot_mag / 1e3:.2f} kN"
+                )
+            else:
+                summary = (
+                    f"Schnee (s_k={lc.snow_load_pa / 1e3:.2f} kN/m², "
+                    f"b={lc.tributary_width_m:.2f} m): ΣF = {tot_mag / 1e3:.2f} kN"
+                )
 
         out[lc.id] = AppliedLoadCaseDTO(
             load_case_id=lc.id,
@@ -534,6 +609,7 @@ def _build_mesh_geometry_dto(project: PipingProject, mesh: FEMesh) -> MeshGeomet
             is_bend=e.segment_id in bend_seg_ids,
             has_soil=e.segment_id in soil_seg_ids,
             is_structural=sec.profile_shape != "pipe",
+            is_compensator=e.is_compensator,
         )
         for e in mesh.elements
     ]
@@ -548,6 +624,9 @@ def _build_mesh_geometry_dto(project: PipingProject, mesh: FEMesh) -> MeshGeomet
             restraints=ms.restraints,
             friction_mu=ms.friction_mu,
             allowable_force_n=sup_map[ms.support_id].allowable_force_n
+            if ms.support_id in sup_map
+            else None,
+            allowable_moment_nm=sup_map[ms.support_id].allowable_moment_nm
             if ms.support_id in sup_map
             else None,
         )

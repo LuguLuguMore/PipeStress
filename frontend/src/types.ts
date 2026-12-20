@@ -69,7 +69,9 @@ export interface LoadCase {
     | "seismic_spectrum"
     | "point_load"
     | "water_hammer"
-    | "startup_shutdown";
+    | "startup_shutdown"
+    | "wind"
+    | "snow";
   id: string;
   name: string;
   internal_pressure_pa?: number;
@@ -88,6 +90,12 @@ export interface LoadCase {
   p_max_pa?: number;
   n_cycles?: number;
   radial_temp_gradient_k?: number;
+  dynamic_pressure_pa?: number;
+  drag_coeff?: number;
+  snow_load_pa?: number;
+  tributary_width_m?: number;
+  projected_height_m?: number | null;
+  direction?: [number, number, number];
 }
 
 export type SupportType =
@@ -111,6 +119,7 @@ export interface SupportConfig {
   restraints: DofRestraints;
   friction_mu?: number;
   allowable_force_n?: [number, number, number] | null;
+  allowable_moment_nm?: [number, number, number] | null;
 }
 
 export interface PipingProject {
@@ -197,6 +206,7 @@ export interface MeshElementDTO {
   is_bend: boolean;
   has_soil: boolean;
   is_structural?: boolean;
+  is_compensator?: boolean;
 }
 
 export interface MeshSupportDTO {
@@ -207,6 +217,7 @@ export interface MeshSupportDTO {
   restraints: DofRestraints;
   friction_mu: number;
   allowable_force_n?: [number, number, number] | null;
+  allowable_moment_nm?: [number, number, number] | null;
 }
 
 export interface MeshGeometryDTO {
@@ -305,6 +316,7 @@ export interface SupportCheckResult {
   my_nm: number;
   mz_nm: number;
   allowable_force_n?: [number, number, number] | null;
+  allowable_moment_nm?: [number, number, number] | null;
   utilization: number;
   status: "PASS" | "FAIL" | "WARNING";
 }

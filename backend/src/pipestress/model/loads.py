@@ -97,6 +97,29 @@ class StartupShutdownLoadCase(BaseModel):
     radial_temp_gradient_k: float = Field(default=0.0, ge=0.0)
 
 
+class WindLoadCase(BaseModel):
+    """EN 1991-1-4 distributed wind load case on exposed pipes or equipment frames."""
+
+    kind: Literal["wind"] = "wind"
+    id: str
+    name: str
+    dynamic_pressure_pa: float = Field(default=800.0, ge=0.0)
+    drag_coeff: float = Field(default=1.2, gt=0.0)
+    direction: tuple[float, float, float] = (1.0, 0.0, 0.0)
+    projected_height_m: float | None = Field(default=None, gt=0.0)
+
+
+class SnowLoadCase(BaseModel):
+    """EN 1991-1-3 distributed snow load case on horizontal frames or roof racks."""
+
+    kind: Literal["snow"] = "snow"
+    id: str
+    name: str
+    snow_load_pa: float = Field(default=1500.0, ge=0.0)
+    tributary_width_m: float = Field(default=1.0, gt=0.0)
+    direction: tuple[float, float, float] = (0.0, 0.0, -1.0)
+
+
 LoadCase = Annotated[
     GravityLoadCase
     | PressureLoadCase
@@ -105,7 +128,9 @@ LoadCase = Annotated[
     | SeismicSpectrumLoadCase
     | PointLoadCase
     | WaterHammerLoadCase
-    | StartupShutdownLoadCase,
+    | StartupShutdownLoadCase
+    | WindLoadCase
+    | SnowLoadCase,
     Field(discriminator="kind"),
 ]
 

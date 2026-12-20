@@ -16,9 +16,11 @@ from pipestress.model import (
     ResultSet,
     SeismicSpectrumLoadCase,
     SeismicStaticLoadCase,
+    SnowLoadCase,
     StartupShutdownLoadCase,
     ThermalLoadCase,
     WaterHammerLoadCase,
+    WindLoadCase,
 )
 
 from .models import CheckStatus, CodeCheckReport, ElementCheckResult, SupportCheckResult
@@ -160,7 +162,14 @@ def classify_load_cases(
             thermal_ids.append(lc.id)
         elif isinstance(
             lc,
-            (SeismicStaticLoadCase, SeismicSpectrumLoadCase, PointLoadCase, WaterHammerLoadCase),
+            (
+                SeismicStaticLoadCase,
+                SeismicSpectrumLoadCase,
+                PointLoadCase,
+                WaterHammerLoadCase,
+                WindLoadCase,
+                SnowLoadCase,
+            ),
         ):
             occasional_ids.append(lc.id)
     return gravity_ids, thermal_ids, occasional_ids
@@ -214,12 +223,28 @@ def evaluate_support_checks(
             if reac is None:
                 continue
             f_mag = math.sqrt(reac.fx**2 + reac.fy**2 + reac.fz**2)
-            if sup.allowable_force_n is not None:
-                ax, ay, az = sup.allowable_force_n
-                ux = abs(reac.fx) / ax if ax > 0.0 else 0.0
-                uy = abs(reac.fy) / ay if ay > 0.0 else 0.0
-                uz = abs(reac.fz) / az if az > 0.0 else 0.0
-                util = max(ux, uy, uz)
+            has_limits = (
+                sup.allowable_force_n is not None or sup.allowable_moment_nm is not None
+            )
+            if has_limits:
+                u_parts: list[float] = []
+                if sup.allowable_force_n is not None:
+                    ax, ay, az = sup.allowable_force_n
+                    if ax > 0.0:
+                        u_parts.append(abs(reac.fx) / ax)
+                    if ay > 0.0:
+                        u_parts.append(abs(reac.fy) / ay)
+                    if az > 0.0:
+                        u_parts.append(abs(reac.fz) / az)
+                if sup.allowable_moment_nm is not None:
+                    amx, amy, amz = sup.allowable_moment_nm
+                    if amx > 0.0:
+                        u_parts.append(abs(reac.mx) / amx)
+                    if amy > 0.0:
+                        u_parts.append(abs(reac.my) / amy)
+                    if amz > 0.0:
+                        u_parts.append(abs(reac.mz) / amz)
+                util = max(u_parts) if u_parts else 0.0
                 is_worse = util > best_util or (abs(util - best_util) < 1e-12 and f_mag > best_mag)
             else:
                 util = 0.0
@@ -236,9 +261,10 @@ def evaluate_support_checks(
             continue
 
         util_final = max(0.0, best_util)
-        status: CheckStatus = (
-            status_from_util(util_final) if sup.allowable_force_n is not None else "PASS"
+        has_any_limit = (
+            sup.allowable_force_n is not None or sup.allowable_moment_nm is not None
         )
+        status: CheckStatus = status_from_util(util_final) if has_any_limit else "PASS"
         checks.append(
             SupportCheckResult(
                 support_id=sup_id,
@@ -251,6 +277,7 @@ def evaluate_support_checks(
                 my_nm=best_vec[4],
                 mz_nm=best_vec[5],
                 allowable_force_n=sup.allowable_force_n,
+                allowable_moment_nm=sup.allowable_moment_nm,
                 utilization=util_final,
                 status=status,
             )
@@ -284,7 +311,7 @@ def assemble_report(
             has_fail = True
 
     for sc in support_checks:
-        if sc.allowable_force_n is not None:
+        if sc.allowable_force_n is not None or sc.allowable_moment_nm is not None:
             summary["support_reactions"] = max(
                 summary.get("support_reactions", 0.0), sc.utilization
             )

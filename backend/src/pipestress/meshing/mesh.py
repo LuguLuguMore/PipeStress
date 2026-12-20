@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from pipestress.catalog import CatalogStore, PipeSection
 from pipestress.model import (
     BendSegment,
+    CompensatorSegment,
     DofRestraints,
     PipingProject,
     RigidComponentSegment,
@@ -63,6 +64,11 @@ class MeshElement(BaseModel):
     extra_point_mass_kg: float = 0.0
     ref_vector: tuple[float, float, float] | None = None
     stiffness_multiplier: float = 1.0
+    is_compensator: bool = False
+    axial_stiffness_n_m: float | None = None
+    lateral_stiffness_n_m: float | None = None
+    angular_stiffness_nm_rad: float | None = None
+    effective_area_m2: float = 0.0
 
 
 class MeshSupport(BaseModel):
@@ -245,6 +251,11 @@ def generate_mesh(
         stiff_mult = 1.0
         extra_mass_total = 0.0
         ref_vector: tuple[float, float, float] | None = None
+        is_comp = False
+        comp_ax: float | None = None
+        comp_lat: float | None = None
+        comp_ang: float | None = None
+        comp_area = 0.0
 
         if isinstance(seg, BendSegment):
             calc_k, calc_sif = compute_bend_factors(section, seg.radius)
@@ -274,12 +285,18 @@ def generate_mesh(
             if isinstance(seg, RigidComponentSegment):
                 stiff_mult = seg.stiffness_multiplier
                 extra_mass_total = seg.mass_kg
+            elif isinstance(seg, CompensatorSegment):
+                is_comp = True
+                comp_ax = seg.axial_stiffness
+                comp_lat = seg.lateral_stiffness
+                comp_ang = seg.angular_stiffness
+                comp_area = seg.effective_area_m2
 
             span_len = float(np.linalg.norm(p2 - p1))
             if span_len < 1e-12:
                 raise ValueError(f"Segment '{seg.id}' has zero length.")
 
-            n_uniform = max(1, math.ceil(span_len / max_element_length))
+            n_uniform = 1 if is_comp else max(1, math.ceil(span_len / max_element_length))
             s_points: list[tuple[float, str | None]] = [
                 (i / n_uniform, None) for i in range(1, n_uniform)
             ]
@@ -344,6 +361,11 @@ def generate_mesh(
                     extra_point_mass_kg=extra_mass_total / n_elems,
                     ref_vector=ref_vector,
                     stiffness_multiplier=stiff_mult,
+                    is_compensator=is_comp,
+                    axial_stiffness_n_m=comp_ax,
+                    lateral_stiffness_n_m=comp_lat,
+                    angular_stiffness_nm_rad=comp_ang,
+                    effective_area_m2=comp_area,
                 )
             )
             seg_elem_indices.append(elem_idx)

@@ -37,6 +37,9 @@ def test_all_examples_solve_and_pass_code_check() -> None:
         "hvac_seismic",
         "tga_trapeze_rack",
         "crane_runway_3t",
+        "pump_nozzle_skid",
+        "rooftop_chiller_frame",
+        "chiller_compensator_header",
         "plant_nonlinear_liftoff",
     }
     for proj_id, project in EXAMPLE_PROJECTS.items():
@@ -187,7 +190,7 @@ def test_api_examples_and_analyze_endpoints() -> None:
     resp_ex = client.get("/examples")
     assert resp_ex.status_code == 200
     examples = resp_ex.json()
-    assert len(examples) == 8
+    assert len(examples) == 11
 
     for ex in examples:
         resp_an = client.post(
@@ -272,3 +275,65 @@ def test_crane_runway_3t_heb200_passes_and_heb160_has_higher_util() -> None:
     uz_160 = abs(res_160.load_case_results["LC_HOIST_MID"].displacements["N_B2"].uz)
     assert uz_160 > uz_200
     assert rep_160.max_utilization > rep_200.max_utilization
+
+
+def test_pump_nozzle_api610_moment_limits() -> None:
+    proj = EXAMPLE_PROJECTS["pump_nozzle_skid"]
+    mesh = generate_mesh(proj, CATALOG, max_element_length=0.5, bend_subdivisions=8)
+    res = SOLVER.solve(proj, mesh, CATALOG)
+    rep = evaluate_code_check(proj, mesh, res, CATALOG)
+    assert rep.overall_status == "PASS"
+    noz = next(sc for sc in rep.support_checks if sc.support_id == "NOZ_API610")
+    assert noz.allowable_moment_nm is not None
+
+    # Tightening moment limit triggers FAIL even when force limit stays generous
+    tight_sups = [
+        s.model_copy(
+            update={
+                "allowable_force_n": (100_000.0, 100_000.0, 100_000.0),
+                "allowable_moment_nm": (100.0, 100.0, 100.0),
+            }
+        )
+        if s.id == "NOZ_API610"
+        else s
+        for s in proj.supports
+    ]
+    rep_fail = evaluate_code_check(
+        proj.model_copy(update={"supports": tight_sups}), mesh, res, CATALOG
+    )
+    assert rep_fail.overall_status == "FAIL"
+    assert rep_fail.summary_by_category["support_reactions"] > 1.0
+
+
+def test_rooftop_chiller_wind_snow_equilibrium() -> None:
+    client = TestClient(app)
+    proj = EXAMPLE_PROJECTS["rooftop_chiller_frame"].model_dump(mode="json")
+    resp = client.post("/analyze", json={"project": proj, "solver": "linear"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["code_check"]["overall_status"] == "PASS"
+
+    for lc_id in ("LC_SNOW", "LC_WIND_X", "LC_WIND_Y"):
+        tot_ext = body["applied_loads"][lc_id]["total_applied_force_n"]
+        reacs = body["results"]["load_case_results"][lc_id]["support_reactions"].values()
+        assert sum(r["fx"] for r in reacs) + tot_ext[0] == pytest.approx(0.0, abs=1e-2)
+        assert sum(r["fy"] for r in reacs) + tot_ext[1] == pytest.approx(0.0, abs=1e-2)
+        assert sum(r["fz"] for r in reacs) + tot_ext[2] == pytest.approx(0.0, abs=1e-2)
+
+
+def test_chiller_compensator_pressure_thrust_and_thermal_relief() -> None:
+    proj = EXAMPLE_PROJECTS["chiller_compensator_header"]
+    mesh = generate_mesh(proj, CATALOG, max_element_length=0.5, bend_subdivisions=8)
+    res = SOLVER.solve(proj, mesh, CATALOG)
+    rep = evaluate_code_check(proj, mesh, res, CATALOG)
+    assert rep.overall_status == "PASS"
+
+    # 16 bar * 0.0240 m^2 = 38.4 kN outward pressure thrust at each main anchor
+    fx_p1 = abs(res.load_case_results["LC_P"].support_reactions["FIX_1"].fx)
+    fx_p2 = abs(res.load_case_results["LC_P"].support_reactions["FIX_2"].fx)
+    assert fx_p1 == pytest.approx(38_400.0, rel=0.02)
+    assert fx_p2 == pytest.approx(38_400.0, rel=0.02)
+
+    # Bellows absorbs thermal expansion (axial force << fully restrained pipe ~400 kN)
+    fx_t1 = abs(res.load_case_results["LC_T"].support_reactions["FIX_1"].fx)
+    assert fx_t1 < 2_500.0

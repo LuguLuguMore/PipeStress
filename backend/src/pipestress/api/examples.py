@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from pipestress.codes import compute_ec8_seismic_accel_g
 from pipestress.model import (
     BendSegment,
+    CompensatorSegment,
     DofRestraints,
     DofSpec,
     GravityLoadCase,
@@ -18,11 +19,13 @@ from pipestress.model import (
     RigidComponentSegment,
     SeismicSpectrumLoadCase,
     SeismicStaticLoadCase,
+    SnowLoadCase,
     StartupShutdownLoadCase,
     StraightPipeSegment,
     Support,
     ThermalLoadCase,
     WaterHammerLoadCase,
+    WindLoadCase,
 )
 
 
@@ -842,6 +845,338 @@ def _build_crane_runway_3t() -> PipingProject:
     )
 
 
+def _build_pump_nozzle_skid() -> PipingProject:
+    """API 610 / ISO 5199 pump discharge riser with expansion loop and nozzle limits."""
+    r = 0.2286
+    return PipingProject(
+        id="pump_nozzle_skid",
+        name="Anlagenbau — Pumpenstutzen DN150 (API 610 / ISO 5199)",
+        domain="plant",
+        design_code="EN13480-3",
+        ref_temperature_c=20.0,
+        nodes=[
+            Node(id="N_NOZ", coords=(0.0, 0.0, 0.60), role="nozzle"),
+            Node(id="N_1", coords=(0.0, 0.0, 2.20 - r)),
+            Node(id="N_2", coords=(r, 0.0, 2.20)),
+            Node(id="N_3", coords=(3.20 - r, 0.0, 2.20)),
+            Node(id="N_4", coords=(3.20, r, 2.20)),
+            Node(id="N_HDR", coords=(3.20, 2.80, 2.20), role="nozzle"),
+        ],
+        segments=[
+            StraightPipeSegment(
+                id="S_RISER",
+                start_node_id="N_NOZ",
+                end_node_id="N_1",
+                section_id="EN10220_DN150",
+                material_id="P235GH",
+                fluid_id="water",
+                insulation_id="mineral_wool_60",
+            ),
+            BendSegment(
+                id="B_TOP",
+                start_node_id="N_1",
+                end_node_id="N_2",
+                section_id="EN10220_DN150",
+                material_id="P235GH",
+                fluid_id="water",
+                insulation_id="mineral_wool_60",
+                radius=r,
+                tangent_coords=(0.0, 0.0, 2.20),
+            ),
+            StraightPipeSegment(
+                id="S_RUN",
+                start_node_id="N_2",
+                end_node_id="N_3",
+                section_id="EN10220_DN150",
+                material_id="P235GH",
+                fluid_id="water",
+                insulation_id="mineral_wool_60",
+            ),
+            BendSegment(
+                id="B_HORIZ",
+                start_node_id="N_3",
+                end_node_id="N_4",
+                section_id="EN10220_DN150",
+                material_id="P235GH",
+                fluid_id="water",
+                insulation_id="mineral_wool_60",
+                radius=r,
+                tangent_coords=(3.20, 0.0, 2.20),
+            ),
+            StraightPipeSegment(
+                id="S_HDR",
+                start_node_id="N_4",
+                end_node_id="N_HDR",
+                section_id="EN10220_DN150",
+                material_id="P235GH",
+                fluid_id="water",
+                insulation_id="mineral_wool_60",
+            ),
+        ],
+        supports=[
+            Support.fixed_point("NOZ_API610", "N_NOZ").model_copy(
+                update={
+                    "allowable_force_n": (7_000.0, 5_600.0, 8_500.0),
+                    "allowable_moment_nm": (4_200.0, 3_200.0, 3_200.0),
+                }
+            ),
+            Support.fixed_point("FIX_HDR", "N_HDR").model_copy(
+                update={"allowable_force_n": (25_000.0, 25_000.0, 25_000.0)}
+            ),
+            Support(
+                id="SPR_1",
+                segment_id="S_RUN",
+                s=0.45,
+                support_type="SpringHanger",
+                restraints=Support.spring_hanger("tmp", "N_NOZ", stiffness=35_000.0).restraints,
+            ),
+            Support(
+                id="GDE_1",
+                segment_id="S_HDR",
+                s=0.4,
+                support_type="Guide",
+                restraints=Support.guide("tmp", "N_HDR", axial_axis="y").restraints,
+            ),
+        ],
+        load_cases=[
+            GravityLoadCase(id="LC_G", name="Eigengewicht + Wasser"),
+            PressureLoadCase(id="LC_P", name="Innendruck 10 bar", internal_pressure_pa=10.0e5),
+            ThermalLoadCase(id="LC_T", name="Betrieb 85 °C", operating_temperature_c=85.0),
+            WaterHammerLoadCase(
+                id="LC_WH",
+                name="Druckstoß Δp=3.0 bar (DAF 1.5)",
+                surge_pressure_pa=3.0e5,
+                daf=1.5,
+            ),
+            SeismicStaticLoadCase(
+                id="LC_EQ", name="Erdbeben 0.20g", accel_g=(0.20, 0.20, 0.0)
+            ),
+        ],
+    )
+
+
+def _build_rooftop_chiller_frame() -> PipingProject:
+    """Rooftop dry-cooler / chiller steel frame (HEB 180/160) with Wind, Snow & EC8."""
+    a_eq_g = compute_ec8_seismic_accel_g(
+        a_g_mps2=1.6,
+        soil_factor_s=1.15,
+        importance_gamma_a=1.0,
+        behavior_q_a=2.0,
+        z_over_h=1.0,
+    )
+    lx, ly, z_top = 3.60, 1.80, 0.80
+    nodes = [
+        # 4 roof pedestal anchor nodes
+        Node(id="N_B_FL", coords=(0.0, 0.0, 0.0), role="nozzle"),
+        Node(id="N_B_FR", coords=(lx, 0.0, 0.0), role="nozzle"),
+        Node(id="N_B_RL", coords=(0.0, ly, 0.0), role="nozzle"),
+        Node(id="N_B_RR", coords=(lx, ly, 0.0), role="nozzle"),
+        # 4 top frame corner nodes + 2 midpoints
+        Node(id="N_T_FL", coords=(0.0, 0.0, z_top)),
+        Node(id="N_T_FM", coords=(lx * 0.5, 0.0, z_top)),
+        Node(id="N_T_FR", coords=(lx, 0.0, z_top)),
+        Node(id="N_T_RL", coords=(0.0, ly, z_top)),
+        Node(id="N_T_RM", coords=(lx * 0.5, ly, z_top)),
+        Node(id="N_T_RR", coords=(lx, ly, z_top)),
+    ]
+
+    def _beam(sid: str, a: str, b: str, sec: str, mass_kg: float = 0.0):
+        if mass_kg > 0.0:
+            return RigidComponentSegment(
+                id=sid,
+                start_node_id=a,
+                end_node_id=b,
+                section_id=sec,
+                material_id="S235JR_RACK",
+                mass_kg=mass_kg,
+                stiffness_multiplier=1.0,
+            )
+        return StraightPipeSegment(
+            id=sid, start_node_id=a, end_node_id=b, section_id=sec, material_id="S235JR_RACK"
+        )
+
+    segments = [
+        # 4 short HEB 160 roof columns
+        _beam("COL_FL", "N_B_FL", "N_T_FL", "HEB_160"),
+        _beam("COL_FR", "N_B_FR", "N_T_FR", "HEB_160"),
+        _beam("COL_RL", "N_B_RL", "N_T_RL", "HEB_160"),
+        _beam("COL_RR", "N_B_RR", "N_T_RR", "HEB_160"),
+        # Longitudinal HEB 180 main girders carrying 2.2 t chiller (4 x 550 kg)
+        _beam("GRD_F1", "N_T_FL", "N_T_FM", "HEB_180", mass_kg=550.0),
+        _beam("GRD_F2", "N_T_FM", "N_T_FR", "HEB_180", mass_kg=550.0),
+        _beam("GRD_R1", "N_T_RL", "N_T_RM", "HEB_180", mass_kg=550.0),
+        _beam("GRD_R2", "N_T_RM", "N_T_RR", "HEB_180", mass_kg=550.0),
+        # Transverse HEB 160 crossbeams
+        _beam("XBM_L", "N_T_FL", "N_T_RL", "HEB_160"),
+        _beam("XBM_M", "N_T_FM", "N_T_RM", "HEB_160"),
+        _beam("XBM_R", "N_T_FR", "N_T_RR", "HEB_160"),
+    ]
+    supports = [
+        Support.fixed_point("FIX_FL", "N_B_FL").model_copy(
+            update={"allowable_force_n": (20_000.0, 20_000.0, 35_000.0)}
+        ),
+        Support.fixed_point("FIX_FR", "N_B_FR").model_copy(
+            update={"allowable_force_n": (20_000.0, 20_000.0, 35_000.0)}
+        ),
+        Support.fixed_point("FIX_RL", "N_B_RL").model_copy(
+            update={"allowable_force_n": (20_000.0, 20_000.0, 35_000.0)}
+        ),
+        Support.fixed_point("FIX_RR", "N_B_RR").model_copy(
+            update={"allowable_force_n": (20_000.0, 20_000.0, 35_000.0)}
+        ),
+    ]
+    return PipingProject(
+        id="rooftop_chiller_frame",
+        name="TGA Dachaufstellung — Rückkühler-Rahmen (Wind, Schnee & EC8)",
+        domain="hvac",
+        design_code="EC8_TGA",
+        ref_temperature_c=20.0,
+        nodes=nodes,
+        segments=segments,
+        supports=supports,
+        load_cases=[
+            GravityLoadCase(id="LC_G", name="Eigengewicht + Rückkühler 2.2 t"),
+            SnowLoadCase(
+                id="LC_SNOW",
+                name="Schneelast s_k = 2.0 kN/m²",
+                snow_load_pa=2_000.0,
+                tributary_width_m=0.6,
+            ),
+            WindLoadCase(
+                id="LC_WIND_X",
+                name="Wind +X (q_p = 0.95 kN/m²)",
+                dynamic_pressure_pa=950.0,
+                drag_coeff=1.2,
+                direction=(1.0, 0.0, 0.0),
+                projected_height_m=1.4,
+            ),
+            WindLoadCase(
+                id="LC_WIND_Y",
+                name="Wind +Y (q_p = 0.95 kN/m²)",
+                dynamic_pressure_pa=950.0,
+                drag_coeff=1.2,
+                direction=(0.0, 1.0, 0.0),
+                projected_height_m=1.4,
+            ),
+            SeismicStaticLoadCase(
+                id="LC_EQ",
+                name=f"EC8 Dach z/H=1.0 ({a_eq_g:.2f}g)",
+                accel_g=(round(a_eq_g, 4), round(a_eq_g, 4), 0.0),
+            ),
+        ],
+    )
+
+
+def _build_chiller_compensator_header() -> PipingProject:
+    """10 m DN150 header with axial bellows compensator and pressure-thrust anchors."""
+    return PipingProject(
+        id="chiller_compensator_header",
+        name="Wärmepumpe / Kälte — Sammeltrasse DN150 mit Axialkompensator",
+        domain="plant",
+        design_code="EN13480-3",
+        ref_temperature_c=20.0,
+        nodes=[
+            Node(id="N_A1", coords=(0.0, 0.0, 0.0), role="nozzle"),
+            Node(id="N_G1", coords=(2.5, 0.0, 0.0)),
+            Node(id="N_C1", coords=(4.85, 0.0, 0.0)),
+            Node(id="N_C2", coords=(5.15, 0.0, 0.0)),
+            Node(id="N_G2", coords=(7.5, 0.0, 0.0)),
+            Node(id="N_A2", coords=(10.0, 0.0, 0.0), role="nozzle"),
+        ],
+        segments=[
+            StraightPipeSegment(
+                id="S1",
+                start_node_id="N_A1",
+                end_node_id="N_G1",
+                section_id="EN10220_DN150",
+                material_id="P235GH",
+                fluid_id="water",
+                insulation_id="mineral_wool_60",
+            ),
+            StraightPipeSegment(
+                id="S2",
+                start_node_id="N_G1",
+                end_node_id="N_C1",
+                section_id="EN10220_DN150",
+                material_id="P235GH",
+                fluid_id="water",
+                insulation_id="mineral_wool_60",
+            ),
+            CompensatorSegment(
+                id="COMP_1",
+                start_node_id="N_C1",
+                end_node_id="N_C2",
+                section_id="EN10220_DN150",
+                material_id="1.4301",
+                fluid_id="water",
+                axial_stiffness=120_000.0,
+                lateral_stiffness=800_000.0,
+                angular_stiffness=15_000.0,
+                effective_area_m2=0.0240,
+            ),
+            StraightPipeSegment(
+                id="S3",
+                start_node_id="N_C2",
+                end_node_id="N_G2",
+                section_id="EN10220_DN150",
+                material_id="P235GH",
+                fluid_id="water",
+                insulation_id="mineral_wool_60",
+            ),
+            StraightPipeSegment(
+                id="S4",
+                start_node_id="N_G2",
+                end_node_id="N_A2",
+                section_id="EN10220_DN150",
+                material_id="P235GH",
+                fluid_id="water",
+                insulation_id="mineral_wool_60",
+            ),
+        ],
+        supports=[
+            Support.fixed_point("FIX_1", "N_A1").model_copy(
+                update={"allowable_force_n": (65_000.0, 20_000.0, 25_000.0)}
+            ),
+            Support.fixed_point("FIX_2", "N_A2").model_copy(
+                update={"allowable_force_n": (65_000.0, 20_000.0, 25_000.0)}
+            ),
+            Support.guide("GDE_1", "N_G1", axial_axis="x"),
+            Support.guide("GDE_2", "N_G2", axial_axis="x"),
+            Support(
+                id="SLD_1",
+                segment_id="S2",
+                s=0.6,
+                support_type="Sliding",
+                restraints=Support.sliding("tmp", "N_A1").restraints,
+            ),
+            Support(
+                id="SLD_2",
+                segment_id="S3",
+                s=0.4,
+                support_type="Sliding",
+                restraints=Support.sliding("tmp", "N_A2").restraints,
+            ),
+        ],
+        load_cases=[
+            GravityLoadCase(id="LC_G", name="Eigengewicht + Wasser"),
+            PressureLoadCase(
+                id="LC_P",
+                name="Innendruck 16 bar (Pressure Thrust 38.4 kN)",
+                internal_pressure_pa=16.0e5,
+            ),
+            ThermalLoadCase(
+                id="LC_T", name="Betrieb 90 °C (von Balg aufgenommen)", operating_temperature_c=90.0
+            ),
+            WaterHammerLoadCase(
+                id="LC_WH",
+                name="Druckstoß Δp=3.0 bar (DAF 1.5)",
+                surge_pressure_pa=3.0e5,
+                daf=1.5,
+            ),
+        ],
+    )
+
+
 EXAMPLE_PROJECTS: dict[str, PipingProject] = {
     p.id: p
     for p in (
@@ -852,6 +1187,9 @@ EXAMPLE_PROJECTS: dict[str, PipingProject] = {
         _build_hvac_seismic(),
         _build_tga_trapeze_rack(),
         _build_crane_runway_3t(),
+        _build_pump_nozzle_skid(),
+        _build_rooftop_chiller_frame(),
+        _build_chiller_compensator_header(),
         _build_plant_nonlinear_liftoff(),
     )
 }

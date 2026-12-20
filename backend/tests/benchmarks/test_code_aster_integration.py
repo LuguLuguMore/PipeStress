@@ -445,3 +445,46 @@ def test_live_crane_runway_3t_code_aster() -> None:
     fz_lin = res_lin.load_case_results["LC_HOIST_END"].support_reactions["ANC_L"].fz
     fz_ast = res_ast.load_case_results["LC_HOIST_END"].support_reactions["ANC_L"].fz
     assert fz_ast == pytest.approx(fz_lin, rel=0.015)
+
+
+@pytest.mark.code_aster
+def test_live_wind_snow_and_compensator_code_aster() -> None:
+    aster = _require_aster_worker()
+    linear = LinearBeamSolver()
+    catalog = CatalogStore.default()
+
+    # 1. Rooftop chiller frame (Wind + Snow via FORCE_POUTRE)
+    roof = EXAMPLE_PROJECTS["rooftop_chiller_frame"]
+    m_roof = generate_mesh(roof, catalog, max_element_length=0.5, bend_subdivisions=8)
+    r_roof_lin = linear.solve(roof, m_roof, catalog)
+    r_roof_ast = aster.solve(roof, m_roof, catalog)
+
+    sum_fz_lin = sum(
+        r.fz for r in r_roof_lin.load_case_results["LC_SNOW"].support_reactions.values()
+    )
+    sum_fz_ast = sum(
+        r.fz for r in r_roof_ast.load_case_results["LC_SNOW"].support_reactions.values()
+    )
+    assert sum_fz_ast == pytest.approx(sum_fz_lin, rel=0.015)
+
+    sum_fx_lin = sum(
+        r.fx for r in r_roof_lin.load_case_results["LC_WIND_X"].support_reactions.values()
+    )
+    sum_fx_ast = sum(
+        r.fx for r in r_roof_ast.load_case_results["LC_WIND_X"].support_reactions.values()
+    )
+    assert sum_fx_ast == pytest.approx(sum_fx_lin, rel=0.015)
+
+    # 2. Chiller header with axial bellows compensator (pressure thrust + thermal relief)
+    hdr = EXAMPLE_PROJECTS["chiller_compensator_header"]
+    m_hdr = generate_mesh(hdr, catalog, max_element_length=0.5, bend_subdivisions=8)
+    r_hdr_lin = linear.solve(hdr, m_hdr, catalog)
+    r_hdr_ast = aster.solve(hdr, m_hdr, catalog)
+
+    p1_lin = r_hdr_lin.load_case_results["LC_P"].support_reactions["FIX_1"].fx
+    p1_ast = r_hdr_ast.load_case_results["LC_P"].support_reactions["FIX_1"].fx
+    assert p1_ast == pytest.approx(p1_lin, rel=0.015)
+
+    t1_lin = r_hdr_lin.load_case_results["LC_T"].support_reactions["FIX_1"].fx
+    t1_ast = r_hdr_ast.load_case_results["LC_T"].support_reactions["FIX_1"].fx
+    assert t1_ast == pytest.approx(t1_lin, rel=0.02)

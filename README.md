@@ -21,6 +21,8 @@ Modulares 3D-Rohrstatik-Tool auf Basis von Beam-/Pipe-Elementen mit **Dual-Solve
   - Eigengewicht (Rohr + Medium + Isolierung + Armaturen), thermische Ausdehnung ($E(T)$, $\alpha(T)$), statisches Ersatzlast-Erdbeben, Punktlasten, Federlager, lineare Lastkombinationen.
   - **Druckstoß (`WaterHammerLoadCase`):** Joukowsky-Druckstoß ($\Delta p = \rho \cdot c \cdot \Delta v$) oder explizites $\Delta p_{\text{surge}}$, dynamischer Lastfaktor `DAF`, unausgeglichene Bogen- und Endkappenkräfte.
   - **An-/Abfahren (`StartupShutdownLoadCase`):** `startup` / `shutdown` / `cycle` mit temperaturabhängiger Sekanten-Wärmedehnung relativ zu `TEMP_DEF_ALPHA`.
+  - **Wind (`WindLoadCase`, EN 1991-1-4) & Schnee (`SnowLoadCase`, EN 1991-1-3):** richtungsabhängige Streckenlasten (`FORCE_POUTRE` in `code_aster`).
+  - **Axialkompensator (`CompensatorSegment`):** äquivalente Balgsteifigkeit + **Pressure Thrust** ($F = p_i \cdot A_{\text{eff}}$) als Knotenlasten auf angrenzende Rohre und Festpunkte.
   - Modalanalyse (`eigh`/`eigsh`) & EC8 Typ-1 Antwortspektrum (**CQC** / **SRSS**).
 - **`CodeAsterSolver` (Docker `simvia/code_aster:stable`, Version `17.4.0`):**
   - **Linear-statisch:** `MECA_STATIQUE` mit temperaturabhängigem `ELAS_FO` (`DEFI_FONCTION`).
@@ -58,7 +60,7 @@ Modulares 3D-Rohrstatik-Tool auf Basis von Beam-/Pipe-Elementen mit **Dual-Solve
 - **Lastfall-Matrix (`Lager × Lastfälle`):** Eigener Tab mit Kennwert-Umschalter (`|F|`, `Fz`, `V_h`, `|M|`, `N_Dübel`, `η`), Heatmap-Färbung, `★`-Markierung des maßgebenden Lastfalls, Klick-Navigation zum 3D-Lager/Lastfall sowie Summenzeilen `Σ |F_Anker|` und `Σ |F_ext|`.
 - **Statischer Prüfbericht (`Bericht`):** Druckfertiges A4-**HTML/PDF** (inkl. 2D-SVG-Systemskizze, Lastfall-Matrix, 4-Dübel-Abschätzung, Normnachweisen & optionaler Modalanalyse) sowie **Markdown (`.md`)**-Export.
 - Ein-/ausschaltbare **Knoten-Labels**, **Lager-Labels**, **Kraft-Beschriftungen**, **Max-Wert Callout**, unverformte Geist-Geometrie & **Modalanalyse-Tab**.
-- **8 eingebaute Modelle:** Anlagenbau L-Bogen (inkl. Druckstoß & An-/Abfahren), **Hovgaard 3D-Benchmark (`NUREG/CR-1677 / SSLL101A`)**, Anergie PE100 SDR 11, Fernwärme KMR Z-Dehnschenkel (inkl. Bodenfedern, Druckstoß & An-/Abfahren), TGA Steigleitung mit EC8-Antwortspektrum, **Mehrstöckige TGA-Decken-Rohrtrasse (Sammelhalterung)**, **3t Einschienen-Kranbahn (`HEB 200` & Decken-Ankerplatten)**, Nichtlineares Gleitlager mit Reibung & Abheben.
+- **11 eingebaute Modelle:** Anlagenbau L-Bogen, **Hovgaard 3D-Benchmark (`NUREG/CR-1677 / SSLL101A`)**, Anergie PE100 SDR 11, Fernwärme KMR Z-Dehnschenkel, TGA Steigleitung (EC8-Antwortspektrum), **Mehrstöckige TGA-Decken-Rohrtrasse**, **3t Einschienen-Kranbahn (`HEB 200`)**, **Pumpenstutzen DN150 (API 610 / Momentengrenzen)**, **Dachaufstellung Rückkühler (Wind/Schnee/EC8)**, **Sammeltrasse mit Axialkompensator (`Pressure Thrust`)**, Nichtlineares Gleitlager mit Reibung & Abheben.
 
 ---
 
@@ -115,7 +117,7 @@ docker compose up -d --build
 ## Tests, Linting & Benchmarks
 
 ```powershell
-# Alle 62 Tests inkl. Live-code_aster-Tests & Hovgaard 3D-Benchmark
+# Alle 66 Tests inkl. Live-code_aster-Tests & Hovgaard 3D-Benchmark
 uv run pytest -v
 
 # Nur schnelle Tests ohne Docker
@@ -130,6 +132,7 @@ uv run ruff check backend/ docker/aster_worker/
 
 Weiterführende Dokumentation:
 - Systemarchitektur & Datenmodell: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Legende, Abkürzungen & Theoretischer Überbau: [docs/THEORY_AND_LEGEND.md](docs/THEORY_AND_LEGEND.md)
 - Literatur-Benchmarks & Referenzwerte: [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
 
 ---
@@ -139,7 +142,7 @@ Weiterführende Dokumentation:
 | Methode | Pfad | Beschreibung |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Service-Status, Kataloggröße, Erreichbarkeit des `code_aster`-Workers |
-| `GET` | `/examples` | Alle 8 eingebauten Beispiel- und Benchmark-Modelle |
+| `GET` | `/examples` | Alle 11 eingebauten Beispiel- und Benchmark-Modelle |
 | `GET` | `/catalog/sections` | Rohrquerschnitte (EN 10220, EN 253, PE100 SDR 11/17, TGA) |
 | `GET` | `/catalog/materials` | Werkstoffe inkl. temperaturabhängiger Kurven |
 | `GET` | `/catalog/fluids` | Fördermedien (inkl. Anergie-Sole) |
@@ -163,6 +166,7 @@ pipe_stress/
 │   └── aster_worker/worker.py       # Stdlib-HTTP-Worker + MEDCoupling-Generator
 ├── docs/
 │   ├── ARCHITECTURE.md              # Architektur, Datenmodell & Roadmap
+│   ├── THEORY_AND_LEGEND.md         # Abkürzungslegende & theoretischer Überbau
 │   └── BENCHMARKS.md                # Literatur- & Validierungs-Benchmarks
 ├── backend/
 │   ├── src/pipestress/
