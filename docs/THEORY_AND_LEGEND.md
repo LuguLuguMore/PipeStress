@@ -88,6 +88,7 @@ Dieses Handbuch dokumentiert sämtliche Abkürzungen, Formelzeichen, Namenskonve
 | $a_g, S, S_e(T), S_a$ | Bodenbeschleunigung, Bodenfaktor, Spektralbeschleunigung, Bauteilbeiwert | `m/s²`, `–` | `m/s²`, `g` |
 | $q, q_a, \gamma_a, \xi$ | Verhaltensbeiwert, Bedeutungsbeiwert, Lehrsches Dämpfungsmaß | `–` | `–` (`%` für $\xi$) |
 | $\mu, k_s$ | Coulomb-Reibungsbeiwert, Boden-Bettungsmodul | `–`, `Pa/m` | `–`, `MN/m³` |
+| $\lambda_{\text{cr}}, N_{\text{cr}}, \bar{\lambda}, \chi, \mathbf{K}_G$ | Knick-Lastfaktor, kritische Euler-Knickkraft, Schlankheitsgrad, Abminderungsfaktor (EN 1993-1-1), geometrische Steifigkeitsmatrix | `–`, `N`, `–`, `–`, `N/m` | `–`, `kN`, `–`, `–`, `–` |
 
 ---
 
@@ -98,7 +99,7 @@ Dieses Handbuch dokumentiert sämtliche Abkürzungen, Formelzeichen, Namenskonve
 | **Rohrklassen** | `DN` / `PN` | Nennweite (Diamètre Nominal) / Nenndruckstufe (Pression Nominale in `bar`) |
 | **EN 10220 / 1057 / 10312** | `DN25`–`DN400` | Nahtlose/geschweißte Stahl-, Kupfer- und Edelstahlrohre |
 | **Fernwärme KMR** | `KMR_DN..._S1` | Kunststoffmantelrohr nach EN 253, Dämmserie 1 (inkl. `casing_outer_diameter_m`) |
-| **Anergie / PE100** | `PE100_d..._SDR11` / `SDR17` | Polyethylen-Rohre nach EN 12201 (`d` = Außendurchmesser in `mm`) |
+| **Anergie / PE100** | `PE100_SDR11_d...` / `PE100_SDR17_d...` | Polyethylen-Rohre nach EN 12201 (`d` = Außendurchmesser in `mm`) |
 | **Stahlbau-Profile** | `HEB_160..240`, `IPE_200..240` | Warmgewalzte H-/I-Träger (`profile_shape = "i_beam"`, z. B. Kranbahn 3 t) |
 | **Montageschienen** | `RACK_MT80`, `RACK_MT41` | Rechteckige Hohlprofile (`profile_shape = "box"`) für TGA-Rohrtrassen |
 | **Stähle & NE-Metalle** | `P235GH`, `P265GH`, `16Mo3` | Warmfeste Druckbehälter-/Rohrstähle (EN 10216-2) |
@@ -346,6 +347,15 @@ mit $\alpha_{\text{imp}} = 0.21$ (Knicklinie `a`, Kreisrohre) bzw. $0.34$ (Knick
 - **Lager-/Stutzengrenzen:** $\eta_{\text{sup}} = \max\!\left(\frac{|F_i|}{F_{\text{zul},i}},\, \frac{|M_i|}{M_{\text{zul},i}}\right)$ über alle Lastfälle und Kombinationen.
 - **Vorabschätzung quadratische 4-Dübel-Ankerplatte** (Lochabstand $a$, $N_{\text{Zug}} = -F_z$ bei Deckenankern `ANC_*`/`SpringHanger` bzw. $+F_z$ bei Bodenlagern; bei Spektrum-Einhüllenden $|F_z|$):
   $$N_{\text{Dübel,max}} = \max\!\left(0,\; \frac{N_{\text{Zug}}}{4} + \frac{|M_x| + |M_y|}{2 a}\right), \qquad V_{\text{Dübel,max}} = \frac{V_h}{4} + \frac{|M_z|}{2\sqrt{2}\,a}$$
+
+#### Stützweiten- & Optimierungstheorie (Phase 4 — `pipestress.optimizer`)
+- **Zulässige Stützweite** je horizontalem, geradem Rohrsegment (geklemmt auf `[0.8, 8.0] m`, optional begrenzt durch `max_span_m`):
+  $$L_{\text{def}} = \left(\frac{185\,E\,I_y}{250\,q}\right)^{1/3}, \qquad L_{\text{str}} = \sqrt{\frac{5\,f_h\,W_y}{q}}, \qquad L_{\text{zul}} = \min(L_{\text{def}},\, L_{\text{str}})$$
+  mit Liniengewicht $q = (m_{\text{Rohr}} + m_{\text{Medium}} + m_{\text{Dämmung}}) \cdot g$ (Stahl, KMR und PE100).
+- **Zweistufiges Verfahren:**
+  1. **Stufe 1 (Heuristik):** schützt gesperrte Lager (`locked`, `NOZ_*`, `ANC_*`, sowie `FixedPoint` bei $\le 2$ Festpunkten), hält Bogen-/Kompensator-Freihaltezonen ein (`bend_exclusion_m`) und füllt Stützweiten-Verstöße.
+  2. **Stufe 2 (Multi-Level-Suche):** prüft leichtere `i_beam`/`box`-Katalogprofile (`HEB`/`IPE`/`RACK`), optimiert Lagerungstopologie, -typ, Federsteifigkeit und Position `s` per deterministischem **Simulated Annealing** + **Greedy-Pruning** via `LinearBeamSolver`, bewertet die Top-$K$-Varianten exakt auf dem Standardnetz (`0.5 m`) und verifiziert optional die Top-Variante über **`CodeAsterSolver`**.
+  - **Ziele:** `balanced`, `min_supports`, `min_nozzle_loads`, `min_weight` (mit harten Straftermen für $\eta > 1.0$, Stutzenüberlastung und Stützweiten-Verstöße).
 
 ---
 

@@ -15,6 +15,7 @@ Dieses Dokument fasst die wichtigsten anerkannten Referenzfälle aus der Rohrsta
 | **NUREG/CR-1677 Vol. 1 & 2 (USNRC / Brookhaven National Lab)** | Modalanalyse & Erdbeben-Antwortspektren (Uniform & Independent Support Motion) | Eigenfrequenzen, Modalmassen, SRSS/CQC-Überlagerung | Modalanalyse + EC8 `COMB_SISM_MODAL` verifiziert gegen `code_aster 17.4` |
 | **code_aster Validation Suite (`SSLL101`, `SDLL`, `SSNL`)** | Offizielle EDF/Simvia-Testsuite (im Container `simvia/code_aster:stable` enthalten) | Balkenstatik, Dynamik, nichtlinearer Kontakt/Reibung | `SSLL101A` eingebunden; `DIS_CHOC` & `DIS_ECRO_CINE` live getestet |
 | **EN 13941 / AGFW FW 401 & EN 12201 / DVS 2210-1** | Erdverlegte KMR-Fernwärmeleitungen & PE100 SDR 11/17 Anergienetze | Mantelreibung, Bodenfedern, Kriechmodul ($E_{\text{kurz}}$ vs. $E_{\text{lang,50a}}$) | Bodenfedern (`DIS_ECRO_CINE`) & PE100-Normcheck aktiv |
+| **Euler-Knickfälle (analytisch)** | Kragstab ($L_{\text{cr}}=2L$), Gelenkstab ($L_{\text{cr}}=L$), beidseitig eingespannt ($L_{\text{cr}}=0.5L$, thermisch `DN100`) | Kritische Knickkraft $N_{\text{cr}}$, Lastfaktor $\lambda_{\text{cr}}$, EN 1993-1-1 §6.3.1 ($\chi$) | **Implementiert & automatisiert** (`test_buckling.py`, Fehler < 1 % bzw. < 2 %) |
 
 ---
 

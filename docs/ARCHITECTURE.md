@@ -12,15 +12,15 @@
 3. **Fernwärme & Kalte Fernwärme / Anergie** — Klassische Fernwärme nach EN 13941 / AGFW FW 401 (erdverlegte KMR-Leitungen nach EN 253 mit nichtlinearer Boden-Rohr-Interaktion, Mantelreibung, Vorwärmung und Dehnpolstern) sowie **Kalte Fernwärme / Anergienetze** (erdverlegte **PE100 / PE100-RC SDR 11 & SDR 17** Leitungen nach EN 12201 / DIN 8074 mit Sole-/Wasser-Betrieb, viskoelastischem Kriechmodul und hoher Wärmeausdehnung).
 
 ### Ziel-Stack & lokale Entwicklungsumgebung
-| Komponente | Technologie | Status lokal |
+| Komponente | Technologie | Status |
 | :--- | :--- | :--- |
-| Python-Umgebung & Paketmanager | Python ≥ 3.12 mit **`uv`** | `uv 0.11.30` installiert |
-| Containerisierung & FEA-Runtime | **Docker** + `simvia/code_aster:stable` | `Docker 29.3.1` installiert |
-| Backend / API | FastAPI (REST + WebSocket für Job-Status) | Geplant |
-| Frontend / 3D-Viewer | React + TypeScript + Three.js (`@react-three/fiber`) | Geplant |
-| Kanonisches Modell & Validierung | Pydantic v2 | Geplant |
-| Schneller Solver | NumPy / SciPy (3D-Timoshenko-Balken) | Geplant |
-| Rohrdatenbank | YAML/JSON-Seeds + SQLite + Firmen-Overlay | Geplant |
+| Python-Umgebung & Paketmanager | Python ≥ 3.12 mit **`uv`** | Implementiert |
+| Containerisierung & FEA-Runtime | **Docker** + `simvia/code_aster:stable` (`17.4.0`) | Implementiert |
+| Backend / API | FastAPI (REST: `/health`, `/examples`, `/catalog/*`, `/solve`, `/analyze`, `/report`, `/optimize`) | Implementiert |
+| Frontend / 3D-Viewer | React 18 + TypeScript + Vite 4 + **Three.js** (direkt, inkl. SpaceMouse WebHID) | Implementiert |
+| Kanonisches Modell & Validierung | Pydantic v2 (SI-Basiseinheiten) | Implementiert |
+| Schneller Solver | NumPy / SciPy (3D-Timoshenko-Balken, Modal, EC8, Knicken) | Implementiert |
+| Rohrdatenbank | YAML-Seeds + SQLite-Export + Firmen-Overlay | Implementiert |
 
 ---
 
@@ -346,11 +346,11 @@ docker compose up -d aster-worker    # code_aster Worker starten
 
 | Phase | Fokus | Lieferergebnisse (Meilensteine) |
 | :--- | :--- | :--- |
-| **Phase 1: MVP Rechenkern & Infra** | Fundament & Pipeline | `uv` + Docker-Setup (`simvia/code_aster:stable`), kanonisches Datenmodell, Basis-Rohrdatenbank (EN 10220 / P235GH / Wasser), `LinearBeamSolver`, linearer `CodeAsterSolver` (`POU_D_T` + `MECA_STATIQUE`), erste automatische Kreuzverifikation. |
-| **Phase 2: Normen, Nichtlinearität, Erdbeben & Fernwärme** | Fachliche Tiefe | Bogen-$k$ & SIF, **EN 13480-3** Nachweis, `STAT_NON_LINE` (Reibung, Abheben), `CALC_MODES` + `COMB_SISM_MODAL` (EC8), TGA-Ersatzlastverfahren (EC8/SIA 261), **EN 13941** inkl. EN 253 KMR & Bodenfedern sowie **PE100 SDR 11/17 Anergie-Nachweis** (zeitabhängiger E-Modul & Bodenreibung). |
-| **Phase 3: Web-UI & 3D-Viewer** | Bedienbarkeit | React + Three.js (`@react-three/fiber`), interaktive Modellierung/Inspektion, Verformungs- & Auslastungsplots, Tabellen für Lagerreaktionen, HTML-/PDF-Statikbericht. |
-| **Phase 4: Lagerungsoptimierung** | Automatisierung | Regelbasierte Heuristik (Stützweiten, Dehnschenkel) + Multi-Level-Optimierer (Screening via `LinearBeamSolver`, Top-$K$-Verifikation via `CodeAsterSolver`). |
-| **Phase 5: BIM/CAD & Advanced FEA** | Integration | DXF (`ezdxf`), IFC (`IfcOpenShell`), DWG (ODA File Converter), Revit-Bridge, optional `TUYAU_3M`/`TUYAU_6M` und ASME B31.3. |
+| **Phase 1: MVP Rechenkern & Infra** | **Umgesetzt** | `uv` + Docker-Setup (`simvia/code_aster:stable`), kanonisches Datenmodell, Rohrdatenbank, `LinearBeamSolver`, linearer `CodeAsterSolver` (`POU_D_T` + `MECA_STATIQUE`), Kreuzverifikation. |
+| **Phase 2: Normen, Nichtlinearität, Erdbeben & Fernwärme** | **Umgesetzt** | Bogen-$k$ & SIF, **EN 13480-3**, `STAT_NON_LINE` (Reibung, Abheben), `CALC_MODES` + `COMB_SISM_MODAL` (EC8), TGA/EC8/SIA 261, **EN 13941** (KMR & Bodenfedern), **PE100 SDR 11/17**, Druckstoß, An-/Abfahren, Wind/Schnee, Axialkompensator & lineare Knickanalyse (`buckling.py`). |
+| **Phase 3: Web-UI & 3D-Viewer** | **Umgesetzt** | React + Three.js 2D/3D-Viewer, Ergebnisplots, Kräfte-Modi (`1: Lastfall` / `2: Ankerkräfte`), Lastfall-Matrix, Lager-Editor, 4-Dübel-Schema, HTML/PDF- & Markdown-Bericht, `Legende`-Modal, 3Dconnexion SpaceMouse (WebHID + 3D-Pivot), 3D-Knickfigur. |
+| **Phase 4: Lagerungsoptimierung** | **Umgesetzt** | `pipestress.optimizer` (Heuristik, Stützweiten, Profilreduktion `HEB`/`IPE`/`RACK`, Simulated Annealing, Greedy-Pruning, optionale `code_aster`-Verifikation), `POST /optimize`, `Optimieren`-Modal. |
+| **Phase 5: BIM/CAD & Advanced FEA** | Geplant | DXF (`ezdxf`), IFC (`IfcOpenShell`), DWG (ODA File Converter), Revit-Bridge, optional `TUYAU_3M`/`TUYAU_6M` und ASME B31.3. |
 
 ### Verifikationsstrategie (Quality Gate)
 1. **Analytische Handrechnungen:** Kragarm, beidseitig eingespannter Stab, L- und U-Dehnschenkel unter Eigengewicht, Einzellast und Temperaturdehnung.

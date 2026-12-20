@@ -68,6 +68,7 @@ const LEGEND_CATEGORIES: LegendCategory[] = [
       { term: "A_eff, k_ax, k_lat, k_ang", meaning: "Kompensator-Wirkfläche sowie Axial-, Lateral- & Winkelsteifigkeit", unit: "m², N/m, Nm/rad" },
       { term: "a_g, S, Se(T), Sa, q, q_a, ξ", meaning: "EC8-Bodenbeschleunigung, Bodenfaktor, Spektrum, Verhaltensbeiwert, Dämpfung", unit: "m/s², g, –, %" },
       { term: "μ, k_s", meaning: "Coulomb-Reibbeiwert, Boden-Bettungsmodul", unit: "– / Pa/m" },
+      { term: "λ_cr, N_cr, χ, K_G", meaning: "Knick-Lastfaktor, Euler-Knickkraft, Abminderungsfaktor (EN 1993-1-1), geom. Steifigkeit", unit: "– / kN" },
     ],
   },
   {
@@ -104,7 +105,7 @@ const LEGEND_CATEGORIES: LegendCategory[] = [
     entries: [
       { term: "DN / PN", meaning: "Nennweite (Diamètre Nominal) / Nenndruckstufe [bar]." },
       { term: "KMR_DN..._S1", meaning: "Fernwärme-Verbundmantelrohr nach EN 253, Dämmserie 1." },
-      { term: "PE100_d..._SDR11 / SDR17", meaning: "PE100-Rohr nach EN 12201 (d = Außendurchmesser in mm)." },
+      { term: "PE100_SDR11_d... / PE100_SDR17_d...", meaning: "PE100-Rohr nach EN 12201 (d = Außendurchmesser in mm)." },
       { term: "HEB / IPE (i_beam)", meaning: "Warmgewalzte H-/I-Träger für Kranbahnen & Tragrahmen." },
       { term: "RACK_MT80 / MT41 (box)", meaning: "Rechteckige Montageschienen-Hohlprofile für TGA-Rohrtrassen." },
       { term: "P235GH / P265GH / 16Mo3", meaning: "Warmfeste Rohr-/Druckbehälterstähle (EN 10216-2)." },
