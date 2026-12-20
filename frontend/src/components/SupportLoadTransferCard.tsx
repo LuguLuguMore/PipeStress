@@ -304,7 +304,13 @@ export function SupportLoadTransferCard({
   const isEnv = activeLoadCaseKind === "seismic_spectrum";
 
   const anchor = activeReaction
-    ? computeAnchorLoad(activeReaction, support.support_type, boltSpacingMm, isEnv)
+    ? computeAnchorLoad(
+        activeReaction,
+        support.support_type,
+        boltSpacingMm,
+        isEnv,
+        support.support_id
+      )
     : null;
 
   const pm = isEnv ? "±" : "";
@@ -790,7 +796,13 @@ export function SupportLoadTransferCard({
             {allLcRows.map((row) => {
               const rowEnv = row.lcKind === "seismic_spectrum";
               const a = row.r
-                ? computeAnchorLoad(row.r, support.support_type, boltSpacingMm, rowEnv)
+                ? computeAnchorLoad(
+                    row.r,
+                    support.support_type,
+                    boltSpacingMm,
+                    rowEnv,
+                    support.support_id
+                  )
                 : null;
               const rowPm = rowEnv ? "±" : "";
               return (

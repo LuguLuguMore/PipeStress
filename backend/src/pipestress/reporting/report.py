@@ -63,6 +63,7 @@ def _anchor_load_metrics(
     support_type: str,
     bolt_spacing_mm: float,
     is_envelope: bool,
+    support_id: str = "",
 ) -> dict[str, float | str]:
     """Convert solver reaction (+R on pipe) into load transferred to structure (-R)."""
     fx = abs(fx_r) if is_envelope else -fx_r
@@ -76,17 +77,18 @@ def _anchor_load_metrics(
     f_tot = math.hypot(fx, fy, fz)
     m_tot = math.hypot(mx, my, mz)
 
+    is_ceiling = support_type == "SpringHanger" or support_id.startswith("ANC_")
     if abs(fz) < 1.0:
         v_mode = "neutral"
     elif is_envelope:
-        v_mode = "Hänger-Zug" if support_type == "SpringHanger" else "Zug / Abheben"
-    elif support_type == "SpringHanger":
-        v_mode = "Hänger-Zug" if fz < 0.0 else "Druck"
+        v_mode = "Decken-Zug" if is_ceiling else "Zug / Abheben"
+    elif is_ceiling:
+        v_mode = "Decken-Zug" if fz < 0.0 else "Druck"
     else:
         v_mode = "Druck" if fz < 0.0 else "Zug / Abheben"
 
     a_m = max(bolt_spacing_mm / 1000.0, 0.04)
-    n_pull = abs(fz) if is_envelope else (-fz if support_type == "SpringHanger" else fz)
+    n_pull = abs(fz) if is_envelope else (-fz if is_ceiling else fz)
     n_bolt = max(0.0, n_pull / 4.0 + (abs(mx) + abs(my)) / (2.0 * a_m))
     v_bolt = v_h / 4.0 + abs(mz) / (2.0 * math.sqrt(2.0) * a_m)
 
@@ -256,6 +258,7 @@ def _gather_report_context(
             s_type,
             metadata.bolt_spacing_mm,
             is_env,
+            sc.support_id,
         )
         envelope_rows.append(
             {
@@ -295,6 +298,7 @@ def _gather_report_context(
                 s_type,
                 metadata.bolt_spacing_mm,
                 is_env,
+                ms.support_id,
             )
             detail_rows.append(
                 {

@@ -476,8 +476,25 @@ export default function App() {
                 onChange={(e) => {
                   const val = e.target.value;
                   updateProjectQuickParam((d) => {
+                    const hasPipes = d.segments.some(
+                      (s) =>
+                        !s.section_id.startsWith("RACK_") &&
+                        !s.section_id.startsWith("HEB_") &&
+                        !s.section_id.startsWith("IPE_")
+                    );
+                    const hasCrane = d.segments.some((s) => s.id.startsWith("CR_"));
                     d.segments.forEach((s) => {
-                      s.section_id = val;
+                      if (hasPipes) {
+                        if (
+                          !s.section_id.startsWith("RACK_") &&
+                          !s.section_id.startsWith("HEB_") &&
+                          !s.section_id.startsWith("IPE_")
+                        ) {
+                          s.section_id = val;
+                        }
+                      } else if (!hasCrane || s.id.startsWith("CR_")) {
+                        s.section_id = val;
+                      }
                     });
                   });
                 }}
@@ -499,8 +516,18 @@ export default function App() {
                 onChange={(e) => {
                   const val = e.target.value;
                   updateProjectQuickParam((d) => {
+                    const hasPipes = d.segments.some(
+                      (s) => !s.section_id.startsWith("RACK_") && !s.section_id.startsWith("HEB_") && !s.section_id.startsWith("IPE_")
+                    );
                     d.segments.forEach((s) => {
-                      s.material_id = val;
+                      if (
+                        !hasPipes ||
+                        (!s.section_id.startsWith("RACK_") &&
+                          !s.section_id.startsWith("HEB_") &&
+                          !s.section_id.startsWith("IPE_"))
+                      ) {
+                        s.material_id = val;
+                      }
                     });
                   });
                 }}
@@ -1024,7 +1051,13 @@ export default function App() {
                             }
                           : undefined;
                       const anc = rawReac
-                        ? computeAnchorLoad(rawReac, sup.support_type, 160, isEnv)
+                        ? computeAnchorLoad(
+                            rawReac,
+                            sup.support_type,
+                            160,
+                            isEnv,
+                            sup.support_id
+                          )
                         : null;
                       const sign = reactionSign === "anchor" ? 1 : -1;
                       const fx = rawReac ? (isEnv ? Math.abs(rawReac.fx) : sign * -rawReac.fx) : 0;

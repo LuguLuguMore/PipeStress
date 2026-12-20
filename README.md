@@ -52,13 +52,13 @@ Modulares 3D-Rohrstatik-Tool auf Basis von Beam-/Pipe-Elementen mit **Dual-Solve
 - **Zwei Kräfte-Modi (`1: Lastfall` | `2: Ankerkräfte` | `Beide` | `Aus`):**
   - **Modus 1 (Einwirkungen auf Rohr):** Streckenlasten mit Hüllkurvenlinie, Wärmedehnungs-Pfeilpaare, radiale Innendruck-Pfeile und Knotenkräfte (z. B. Druckstoß).
   - **Modus 2 (Resultierende Ankerkräfte):** Kraftpfeile in Bauwerksrichtung **`F_Anker = −R_Rohr`**, Momenten-Torusindikator und `±`-Darstellung bei Antwortspektren.
-- **3D-Lagersymbole:** Festpunkt (Schelle + Stütze + Ankerplatte mit Schrauben), Gleitlager (T-Schuh + Rollen + Abhebe-Pfeil), Führungslager (grüne Platten & Pfeile), Axialanschlag (`AxialStop`), Federhänger (3D-Helix-Feder + Gehäuse), Stabhänger (`RodHanger`), grüne Bodenfedern.
+- **3D-Volumendarstellung & Lagersymbole:** Echte extrudierte **Hohlkreis-Rohre** (offene Rohrenden mit sichtbarer Wandstärke), **Vierkant-Hohlprofile (`box`)** und **I-/H-Träger (`i_beam`, `HEB`/`IPE`)** mit CAD-Kantenlinien (`EdgesGeometry`); Festpunkt (bei `ANC_*`-Deckenankern nach oben ausgerichtet), Gleitlager, Führungslager, Axialanschlag (`AxialStop`), Federhänger, Stabhänger (`RodHanger`), grüne Bodenfedern.
 - **Lastabtrag-Schema & 4-Dübel-Abschätzung (`SupportLoadTransferCard`):** Klick auf ein Lager zeigt Live-**2D-SVG-Lastabtrag-Schema**, 6-DOF-Fesselungen, Ankerkräfte (`−R`), `N_Dübel,max` & `V_Dübel,max` (Lochabstand `a` einstellbar), Auslastung $\eta$ und anklickbare Lastfall-Übersicht.
 - **Interaktiver Lager-Editor (Live):** Lager hinzufügen (`+ Lager hinzufügen`), per **Segment-Slider `s` (0–100 %)** oder Knoten verschieben, Lagertyp wechseln, `Guide`/`AxialStop`-Achse (`X|Y|Z`), `Sliding`-Abheben & Reibung $\mu$, Federsteifigkeit $k$, einzelne DOFs (`frei ↔ starr`) umschalten, löschen und auf Originallager zurücksetzen.
 - **Lastfall-Matrix (`Lager × Lastfälle`):** Eigener Tab mit Kennwert-Umschalter (`|F|`, `Fz`, `V_h`, `|M|`, `N_Dübel`, `η`), Heatmap-Färbung, `★`-Markierung des maßgebenden Lastfalls, Klick-Navigation zum 3D-Lager/Lastfall sowie Summenzeilen `Σ |F_Anker|` und `Σ |F_ext|`.
 - **Statischer Prüfbericht (`Bericht`):** Druckfertiges A4-**HTML/PDF** (inkl. 2D-SVG-Systemskizze, Lastfall-Matrix, 4-Dübel-Abschätzung, Normnachweisen & optionaler Modalanalyse) sowie **Markdown (`.md`)**-Export.
 - Ein-/ausschaltbare **Knoten-Labels**, **Lager-Labels**, **Kraft-Beschriftungen**, **Max-Wert Callout**, unverformte Geist-Geometrie & **Modalanalyse-Tab**.
-- **6 eingebaute Modelle:** Anlagenbau L-Bogen (inkl. Druckstoß & An-/Abfahren), **Hovgaard 3D-Benchmark (`NUREG/CR-1677 / SSLL101A`)**, Anergie PE100 SDR 11, Fernwärme KMR Z-Dehnschenkel (inkl. Bodenfedern, Druckstoß & An-/Abfahren), TGA Steigleitung mit EC8-Antwortspektrum, Nichtlineares Gleitlager mit Reibung & Abheben.
+- **8 eingebaute Modelle:** Anlagenbau L-Bogen (inkl. Druckstoß & An-/Abfahren), **Hovgaard 3D-Benchmark (`NUREG/CR-1677 / SSLL101A`)**, Anergie PE100 SDR 11, Fernwärme KMR Z-Dehnschenkel (inkl. Bodenfedern, Druckstoß & An-/Abfahren), TGA Steigleitung mit EC8-Antwortspektrum, **Mehrstöckige TGA-Decken-Rohrtrasse (Sammelhalterung)**, **3t Einschienen-Kranbahn (`HEB 200` & Decken-Ankerplatten)**, Nichtlineares Gleitlager mit Reibung & Abheben.
 
 ---
 
@@ -115,7 +115,7 @@ docker compose up -d --build
 ## Tests, Linting & Benchmarks
 
 ```powershell
-# Alle 58 Tests inkl. Live-code_aster-Tests & Hovgaard 3D-Benchmark
+# Alle 62 Tests inkl. Live-code_aster-Tests & Hovgaard 3D-Benchmark
 uv run pytest -v
 
 # Nur schnelle Tests ohne Docker
@@ -139,7 +139,7 @@ Weiterführende Dokumentation:
 | Methode | Pfad | Beschreibung |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Service-Status, Kataloggröße, Erreichbarkeit des `code_aster`-Workers |
-| `GET` | `/examples` | Alle 6 eingebauten Beispiel- und Benchmark-Modelle |
+| `GET` | `/examples` | Alle 8 eingebauten Beispiel- und Benchmark-Modelle |
 | `GET` | `/catalog/sections` | Rohrquerschnitte (EN 10220, EN 253, PE100 SDR 11/17, TGA) |
 | `GET` | `/catalog/materials` | Werkstoffe inkl. temperaturabhängiger Kurven |
 | `GET` | `/catalog/fluids` | Fördermedien (inkl. Anergie-Sole) |

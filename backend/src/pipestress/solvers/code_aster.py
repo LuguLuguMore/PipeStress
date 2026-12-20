@@ -125,7 +125,10 @@ class CodeAsterGenerator:
         prop_groups: dict[tuple[str, str, float, float, float], list[int]] = {}
         for elem in mesh.elements:
             sec = catalog.get_section(elem.section_id)
-            rho_eff = elem.mass_per_length_kg_m / sec.area_m2
+            m_lin_eff = elem.mass_per_length_kg_m + (
+                elem.extra_point_mass_kg / elem.length if elem.length > 1e-12 else 0.0
+            )
+            rho_eff = m_lin_eff / sec.area_m2
             key = (
                 elem.section_id,
                 elem.material_id,
@@ -374,14 +377,16 @@ class CodeAsterGenerator:
         for g_name, sec_id, mat_id, flex_k, _, _ in prop_group_info:
             sec = catalog.get_section(sec_id)
             mat = catalog.get_material(mat_id)
-            if abs(flex_k - 1.0) > 1e-6:
-                iy_eff = sec.I_m4 / flex_k
-                ay_eff = sec.area_m2 * sec.shear_factor(mat.poisson)
+            if sec.profile_shape != "pipe" or abs(flex_k - 1.0) > 1e-6:
+                iy_eff = sec.Iy_m4 / flex_k
+                iz_eff = sec.Iz_m4 / flex_k
+                # code_aster SECTION='GENERALE' expects AY = AZ = A/As = 1/kappa
+                ay_coeff = 1.0 / sec.shear_factor(mat.poisson)
                 lines.append(
                     f"        _F(GROUP_MA='{g_name}', SECTION='GENERALE', "
                     f"CARA=('A', 'IY', 'IZ', 'JX', 'AY', 'AZ'), "
-                    f"VALE=({sec.area_m2:.8e}, {iy_eff:.8e}, {iy_eff:.8e}, "
-                    f"{sec.J_m4:.8e}, {ay_eff:.8e}, {ay_eff:.8e})),"
+                    f"VALE=({sec.area_m2:.8e}, {iy_eff:.8e}, {iz_eff:.8e}, "
+                    f"{sec.J_m4:.8e}, {ay_coeff:.8e}, {ay_coeff:.8e})),"
                 )
             else:
                 lines.append(

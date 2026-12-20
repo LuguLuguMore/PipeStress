@@ -64,7 +64,7 @@ def _element_rotation_matrix(
         v_ref = np.array([0.0, 0.0, 1.0], dtype=float)
 
     if abs(float(np.dot(e_x, v_ref))) > 0.99:
-        v_ref = np.array([0.0, 1.0, 0.0], dtype=float)
+        v_ref = np.array([1.0, 0.0, 0.0], dtype=float)
 
     e_y = np.cross(v_ref, e_x)
     e_y = e_y / float(np.linalg.norm(e_y))
@@ -323,8 +323,8 @@ class LinearBeamSolver:
             e_mod = mat.E_at(eval_temp_c) * elem.stiffness_multiplier
             g_mod = mat.G_at(eval_temp_c) * elem.stiffness_multiplier
             area = section.area_m2
-            iy_eff = section.I_m4 / elem.flexibility_factor
-            iz_eff = section.I_m4 / elem.flexibility_factor
+            iy_eff = section.Iy_m4 / elem.flexibility_factor
+            iz_eff = section.Iz_m4 / elem.flexibility_factor
             j_tors = section.J_m4
             kappa = section.shear_factor(mat.poisson)
 
@@ -593,7 +593,8 @@ class LinearBeamSolver:
             mat = catalog.get_material(elem.material_id)
             e_mod = mat.E_at(eval_temp_c) * elem.stiffness_multiplier
             g_mod = mat.G_at(eval_temp_c) * elem.stiffness_multiplier
-            iy_eff = section.I_m4 / elem.flexibility_factor
+            iy_eff = section.Iy_m4 / elem.flexibility_factor
+            iz_eff = section.Iz_m4 / elem.flexibility_factor
             kappa = section.shear_factor(mat.poisson)
 
             r_mat, length = _element_rotation_matrix(
@@ -601,7 +602,7 @@ class LinearBeamSolver:
             )
             t_mat = _transform_12(r_mat)
             k_loc = _timoshenko_local_stiffness(
-                length, e_mod, g_mod, section.area_m2, iy_eff, iy_eff, section.J_m4, kappa
+                length, e_mod, g_mod, section.area_m2, iy_eff, iz_eff, section.J_m4, kappa
             )
             k_glob = t_mat.T @ k_loc @ t_mat
 

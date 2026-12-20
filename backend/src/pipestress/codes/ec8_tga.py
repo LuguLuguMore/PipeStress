@@ -6,7 +6,7 @@ import math
 
 from pipestress.catalog import CatalogStore
 from pipestress.meshing import FEMesh
-from pipestress.model import PipingProject, ResultSet, StraightPipeSegment
+from pipestress.model import PipingProject, PointLoadCase, ResultSet, StraightPipeSegment
 
 from .common import (
     assemble_report,
@@ -64,13 +64,28 @@ class EC8TGAChecker:
 
         node_coords = {n.id: n.coords for n in project.nodes}
         span_lengths: dict[str, float] = {}
+        ibeam_z_coords: dict[float, list[tuple[float, float]]] = {}
         for seg in project.segments:
             if isinstance(seg, StraightPipeSegment):
                 p1 = node_coords[seg.start_node_id]
                 p2 = node_coords[seg.end_node_id]
-                span_lengths[seg.id] = math.sqrt(
-                    (p2[0] - p1[0]) ** 2 + (p2[1] - p1[1]) ** 2 + (p2[2] - p1[2]) ** 2
-                )
+                dx, dy, dz = p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]
+                span_len = math.sqrt(dx * dx + dy * dy + dz * dz)
+                horiz_len = math.hypot(dx, dy)
+                if span_len >= 0.5 and horiz_len >= 0.5 * span_len:
+                    span_lengths[seg.id] = span_len
+                    if catalog.get_section(seg.section_id).profile_shape == "i_beam":
+                        z_key = round(0.5 * (p1[2] + p2[2]), 3)
+                        ibeam_z_coords.setdefault(z_key, []).extend(
+                            [(p1[0], p1[1]), (p2[0], p2[1])]
+                        )
+
+        # For subdivided continuous crane girders, use total horizontal span L (EN 1993-6)
+        ibeam_total_span: dict[float, float] = {}
+        for z_key, pts in ibeam_z_coords.items():
+            xs = [pt[0] for pt in pts]
+            ys = [pt[1] for pt in pts]
+            ibeam_total_span[z_key] = math.hypot(max(xs) - min(xs), max(ys) - min(ys))
 
         element_checks: list[ElementCheckResult] = []
         notes: list[str] = [
@@ -92,8 +107,10 @@ class EC8TGAChecker:
             f_a = f_cyc * (1.25 * f_c + 0.25 * f_h)
             sif = elem.sif
             b_factor = max(1.0, 0.75 * sif)
-            sigma_lp = pressure_axial_stress_pa(sec, p_max)
-            sigma_lp_surge = pressure_axial_stress_pa(sec, p_surge_max)
+            is_struct = sec.profile_shape != "pipe"
+            is_ibeam = sec.profile_shape == "i_beam"
+            sigma_lp = 0.0 if is_struct else pressure_axial_stress_pa(sec, p_max)
+            sigma_lp_surge = 0.0 if is_struct else pressure_axial_stress_pa(sec, p_surge_max)
             sigma_shock = thermal_shock_stress_pa(
                 mat.E_at(t_op), mat.alpha_at(t_op), mat.poisson, grad_t1_k
             )
@@ -101,7 +118,19 @@ class EC8TGAChecker:
             n_j = mesh.nodes[elem.node_j].id
 
             n_sust, mb_sust, _ = sust_forces.get(elem.id, (0.0, 0.0, 0.0, 0.0))[:3]
-            sigma_1 = sigma_lp + (n_sust / sec.area_m2) + (b_factor * mb_sust / sec.W_m3)
+            if is_ibeam:
+                mb_sust_stress = 0.0
+                for g_id in gravity_ids:
+                    g_res = results.load_case_results.get(g_id)
+                    if g_res is None:
+                        continue
+                    ef_g = g_res.element_forces[elem.index]
+                    s_i = abs(ef_g.end_i.My) / sec.Wy_m3 + abs(ef_g.end_i.Mz) / sec.Wz_m3
+                    s_j = abs(ef_g.end_j.My) / sec.Wy_m3 + abs(ef_g.end_j.Mz) / sec.Wz_m3
+                    mb_sust_stress += max(s_i, s_j)
+                sigma_1 = sigma_lp + (n_sust / sec.area_m2) + mb_sust_stress
+            else:
+                sigma_1 = sigma_lp + (n_sust / sec.area_m2) + (b_factor * mb_sust / sec.W_m3)
             u_1 = sigma_1 / f_h
             element_checks.append(
                 ElementCheckResult(
@@ -128,12 +157,13 @@ class EC8TGAChecker:
                     continue
                 ef = lc_res.element_forces[elem.index]
                 n_occ, mb_occ, _ = max_element_end_forces(ef)
-                s2 = (
-                    sigma_1
-                    + sigma_lp_surge
-                    + (n_occ / sec.area_m2)
-                    + (b_factor * mb_occ / sec.W_m3)
-                )
+                if is_ibeam:
+                    s_i = abs(ef.end_i.My) / sec.Wy_m3 + abs(ef.end_i.Mz) / sec.Wz_m3
+                    s_j = abs(ef.end_j.My) / sec.Wy_m3 + abs(ef.end_j.Mz) / sec.Wz_m3
+                    mb_occ_stress = max(s_i, s_j)
+                else:
+                    mb_occ_stress = b_factor * mb_occ / sec.W_m3
+                s2 = sigma_1 + sigma_lp_surge + (n_occ / sec.area_m2) + mb_occ_stress
                 max_s2 = max(max_s2, s2)
                 has_occ = True
             if has_occ:
@@ -186,19 +216,36 @@ class EC8TGAChecker:
                     )
                 )
 
-            # Gravity sag / deflection check on straight pipe spans (limit L/250)
+            # Deflection check on horizontal spans (crane i_beam: L/500, pipes: L/250)
             span_len = span_lengths.get(elem.segment_id)
             if span_len is not None and span_len > 1e-6 and gravity_ids:
+                check_lc_ids = list(gravity_ids)
+                if is_ibeam:
+                    check_lc_ids.extend(
+                        lc.id for lc in project.load_cases if isinstance(lc, PointLoadCase)
+                    )
                 max_uz = 0.0
-                for g_id in gravity_ids:
-                    g_res = results.load_case_results.get(g_id)
-                    if g_res is None:
+                for d_id in check_lc_ids:
+                    d_res = results.load_case_results.get(d_id)
+                    if d_res is None:
                         continue
-                    uz_i = abs(g_res.displacements[n_i].uz)
-                    uz_j = abs(g_res.displacements[n_j].uz)
+                    uz_i = abs(d_res.displacements[n_i].uz)
+                    uz_j = abs(d_res.displacements[n_j].uz)
                     max_uz = max(max_uz, uz_i, uz_j)
-                allow_uz = span_len / 250.0
+                if is_ibeam:
+                    z_mid = 0.5 * (
+                        mesh.nodes[elem.node_i].coords[2] + mesh.nodes[elem.node_j].coords[2]
+                    )
+                    z_key = round(z_mid, 3)
+                    span_len = max(span_len, ibeam_total_span.get(z_key, span_len))
+                ratio_lim = 500.0 if is_ibeam else 250.0
+                allow_uz = span_len / ratio_lim
                 u_def = max_uz / allow_uz
+                formula_def = (
+                    "EN 1993-6 crane deflection (|uz| <= L/500)"
+                    if is_ibeam
+                    else "TGA sag limit (|uz| <= L/250)"
+                )
                 element_checks.append(
                     ElementCheckResult(
                         element_id=elem.id,
@@ -206,7 +253,7 @@ class EC8TGAChecker:
                         node_i=n_i,
                         node_j=n_j,
                         check_name="deflection",
-                        formula_ref="TGA sag limit (|uz| <= L/250)",
+                        formula_ref=formula_def,
                         stress_pa=max_uz,
                         allowable_pa=allow_uz,
                         utilization=u_def,

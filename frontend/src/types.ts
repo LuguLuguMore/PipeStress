@@ -178,16 +178,25 @@ export interface MeshNodeDTO {
   is_topology_node: boolean;
 }
 
+export type ProfileShape = "pipe" | "box" | "i_beam";
+
 export interface MeshElementDTO {
   id: string;
   segment_id: string;
   node_i_id: string;
   node_j_id: string;
   outer_diameter_m: number;
+  wall_thickness_m?: number;
+  profile_shape?: ProfileShape;
+  width_m?: number | null;
+  height_m?: number | null;
+  flange_thickness_m?: number | null;
+  web_thickness_m?: number | null;
   flexibility_factor: number;
   sif: number;
   is_bend: boolean;
   has_soil: boolean;
+  is_structural?: boolean;
 }
 
 export interface MeshSupportDTO {

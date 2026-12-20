@@ -100,6 +100,127 @@ function buildCylinder(
   return mesh;
 }
 
+function orientExtrusion(mesh: THREE.Object3D, p1: THREE.Vector3, p2: THREE.Vector3): boolean {
+  const dir = new THREE.Vector3().subVectors(p2, p1);
+  const length = dir.length();
+  if (length < 1e-6) return false;
+  const eZ = dir.clone().normalize();
+  const upRef = Math.abs(eZ.y) > 0.99 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+  const eX = new THREE.Vector3().crossVectors(upRef, eZ).normalize();
+  const eY = new THREE.Vector3().crossVectors(eZ, eX).normalize();
+  const basis = new THREE.Matrix4().makeBasis(eX, eY, eZ);
+  mesh.position.copy(p1);
+  mesh.quaternion.setFromRotationMatrix(basis);
+  return true;
+}
+
+function buildExtrudedBeam(
+  shape: THREE.Shape,
+  p1: THREE.Vector3,
+  p2: THREE.Vector3,
+  material: THREE.Material,
+  withEdges: boolean,
+  curveSegments = 20
+): THREE.Mesh | null {
+  const length = p1.distanceTo(p2);
+  if (length < 1e-6) return null;
+  const geom = new THREE.ExtrudeGeometry(shape, {
+    depth: length,
+    bevelEnabled: false,
+    curveSegments,
+  });
+  const mesh = new THREE.Mesh(geom, material);
+  if (!orientExtrusion(mesh, p1, p2)) {
+    geom.dispose();
+    return null;
+  }
+  if (withEdges) {
+    const edges = new THREE.EdgesGeometry(geom, 24);
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0x1e293b,
+      transparent: true,
+      opacity: 0.42,
+    });
+    mesh.add(new THREE.LineSegments(edges, lineMat));
+  }
+  return mesh;
+}
+
+function buildHollowPipe(
+  p1: THREE.Vector3,
+  p2: THREE.Vector3,
+  outerRadius: number,
+  wallThickness: number,
+  material: THREE.Material
+): THREE.Mesh | null {
+  const rOut = Math.max(outerRadius, 0.015);
+  const rIn = Math.max(rOut - Math.max(wallThickness, rOut * 0.08), rOut * 0.25);
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, rOut, 0, Math.PI * 2, false);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, rIn, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+  return buildExtrudedBeam(shape, p1, p2, material, false, 20);
+}
+
+function buildHollowBox(
+  p1: THREE.Vector3,
+  p2: THREE.Vector3,
+  width: number,
+  height: number,
+  wallThickness: number,
+  material: THREE.Material
+): THREE.Mesh | null {
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const t = Math.min(Math.max(wallThickness, Math.min(width, height) * 0.08), hw * 0.65, hh * 0.65);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw, -hh);
+  shape.lineTo(hw, -hh);
+  shape.lineTo(hw, hh);
+  shape.lineTo(-hw, hh);
+  shape.closePath();
+  const hole = new THREE.Path();
+  hole.moveTo(-(hw - t), -(hh - t));
+  hole.lineTo(-(hw - t), hh - t);
+  hole.lineTo(hw - t, hh - t);
+  hole.lineTo(hw - t, -(hh - t));
+  hole.closePath();
+  shape.holes.push(hole);
+  return buildExtrudedBeam(shape, p1, p2, material, true, 4);
+}
+
+function buildIBeam(
+  p1: THREE.Vector3,
+  p2: THREE.Vector3,
+  width: number,
+  height: number,
+  flangeT: number,
+  webT: number,
+  material: THREE.Material
+): THREE.Mesh | null {
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const tf = Math.min(Math.max(flangeT, height * 0.05), hh * 0.45);
+  const htw = Math.min(Math.max(webT, width * 0.04) * 0.5, hw * 0.45);
+  const shape = new THREE.Shape();
+  // 12-vertex authentic I-/H-beam profile (horizontal flanges top & bottom, vertical web)
+  shape.moveTo(-hw, -hh);
+  shape.lineTo(hw, -hh);
+  shape.lineTo(hw, -hh + tf);
+  shape.lineTo(htw, -hh + tf);
+  shape.lineTo(htw, hh - tf);
+  shape.lineTo(hw, hh - tf);
+  shape.lineTo(hw, hh);
+  shape.lineTo(-hw, hh);
+  shape.lineTo(-hw, hh - tf);
+  shape.lineTo(-htw, hh - tf);
+  shape.lineTo(-htw, -hh + tf);
+  shape.lineTo(-hw, -hh + tf);
+  shape.closePath();
+  return buildExtrudedBeam(shape, p1, p2, material, true, 4);
+}
+
 function disposeObjectTree(obj: THREE.Object3D): void {
   obj.traverse((child) => {
     if (
@@ -168,35 +289,37 @@ function buildSupportAssembly(
   const scale = Math.max(0.85, Math.min(1.6, pipeRadius / 0.075));
 
   if (sup.support_type === "FixedPoint") {
-    // Pipe clamp collar + welded vertical stanchion + wide anchor baseplate + 4 anchor bolts
+    const isCeiling = sup.support_id.startsWith("ANC_");
+    const sgn = isCeiling ? 1 : -1;
+    // Pipe clamp collar + welded stanchion + wide anchor baseplate + 4 anchor bolts
     const collar = new THREE.Mesh(
-      new THREE.CylinderGeometry(pipeRadius * 1.24, pipeRadius * 1.24, 0.11 * scale, 20),
+      new THREE.CylinderGeometry(pipeRadius * 1.18, pipeRadius * 1.18, 0.1 * scale, 20),
       steelMat("#b91c1c")
     );
     collar.rotation.z = Math.PI / 2;
     grp.add(collar);
 
-    const pedH = pipeRadius + 0.24 * scale;
+    const pedH = pipeRadius + (isCeiling ? 0.16 : 0.24) * scale;
     const ped = new THREE.Mesh(
       new THREE.BoxGeometry(0.11 * scale, pedH, 0.11 * scale),
       steelMat("#991b1b")
     );
-    ped.position.set(0, -pedH * 0.5, 0);
+    ped.position.set(0, sgn * pedH * 0.5, 0);
     grp.add(ped);
 
     const plate = new THREE.Mesh(
       new THREE.BoxGeometry(0.36 * scale, 0.04 * scale, 0.36 * scale),
       steelMat("#dc2626")
     );
-    plate.position.set(0, -pedH, 0);
+    plate.position.set(0, sgn * pedH, 0);
     grp.add(plate);
 
-    const boltGeom = new THREE.CylinderGeometry(0.018 * scale, 0.018 * scale, 0.05 * scale, 8);
+    const boltGeom = new THREE.CylinderGeometry(0.018 * scale, 0.018 * scale, 0.06 * scale, 8);
     const boltMat = steelMat("#334155");
     for (const bx of [-0.13, 0.13]) {
       for (const bz of [-0.13, 0.13]) {
         const bolt = new THREE.Mesh(boltGeom.clone(), boltMat.clone());
-        bolt.position.set(bx * scale, -pedH + 0.03 * scale, bz * scale);
+        bolt.position.set(bx * scale, sgn * (pedH - 0.01 * scale), bz * scale);
         grp.add(bolt);
       }
     }
@@ -960,22 +1083,36 @@ export function PipeViewport3D({
       }
     }
 
-    // 2. Deformed pipes + smooth joint spheres
+    // 2. Deformed extruded profiles (hollow pipes, box channels, authentic I-/H-beams)
     const jointAdded = new Set<string>();
     const nodePipeRadius = new Map<string, number>();
+    const nodeDegree = new Map<string, number>();
+    for (const el of analysis.mesh.elements) {
+      nodeDegree.set(el.node_i_id, (nodeDegree.get(el.node_i_id) ?? 0) + 1);
+      nodeDegree.set(el.node_j_id, (nodeDegree.get(el.node_j_id) ?? 0) + 1);
+    }
 
     for (const el of analysis.mesh.elements) {
       const p1 = deformed(el.node_i_id);
       const p2 = deformed(el.node_j_id);
       const r =
         renderStyle === "line" ? 0.018 : Math.max(el.outer_diameter_m * 0.5, 0.042);
+      const shape = el.profile_shape ?? (el.is_structural ? "box" : "pipe");
       nodePipeRadius.set(el.node_i_id, Math.max(el.outer_diameter_m * 0.5, 0.042));
       nodePipeRadius.set(el.node_j_id, Math.max(el.outer_diameter_m * 0.5, 0.042));
 
       const f = lcFields[el.id];
       let baseColor = new THREE.Color("#cbd5e1");
       if (resultField === "neutral") {
-        baseColor = new THREE.Color(el.is_bend ? "#94a3b8" : "#cbd5e1");
+        baseColor = new THREE.Color(
+          shape === "i_beam"
+            ? "#64748b"
+            : el.is_structural
+            ? "#94a3b8"
+            : el.is_bend
+            ? "#94a3b8"
+            : "#cbd5e1"
+        );
       } else if (f) {
         let val = 0;
         if (resultField === "utilization") val = f.utilization_pct;
@@ -989,28 +1126,62 @@ export function PipeViewport3D({
       const isSelected = el.id === selectedElementId;
       const mat = new THREE.MeshStandardMaterial({
         color: baseColor,
-        roughness: 0.36,
-        metalness: resultField === "neutral" ? 0.42 : 0.22,
+        roughness: el.is_structural ? 0.34 : 0.36,
+        metalness:
+          el.is_structural && resultField === "neutral"
+            ? 0.55
+            : resultField === "neutral"
+            ? 0.42
+            : 0.22,
         emissive: isSelected ? new THREE.Color("#0284c7") : new THREE.Color("#000000"),
         emissiveIntensity: isSelected ? 0.4 : 0.0,
       });
 
-      const cyl = buildCylinder(p1, p2, r, mat);
-      if (cyl) {
-        cyl.userData.elementId = el.id;
-        group.add(cyl);
-        pickableRef.current.push(cyl);
+      let beamMesh: THREE.Mesh | null = null;
+      if (renderStyle === "line") {
+        beamMesh = buildCylinder(p1, p2, r, mat);
+      } else if (shape === "i_beam") {
+        const bw = el.width_m ?? el.outer_diameter_m;
+        const bh = el.height_m ?? el.outer_diameter_m;
+        const tf = el.flange_thickness_m ?? el.wall_thickness_m ?? bh * 0.08;
+        const tw = el.web_thickness_m ?? tf * 0.6;
+        beamMesh = buildIBeam(p1, p2, bw, bh, tf, tw, mat);
+      } else if (shape === "box") {
+        const bw = el.width_m ?? el.outer_diameter_m;
+        const bh = el.height_m ?? el.outer_diameter_m;
+        const wt = el.wall_thickness_m ?? Math.min(bw, bh) * 0.08;
+        beamMesh = buildHollowBox(p1, p2, bw, bh, wt, mat);
+      } else {
+        const rOut = Math.max(el.outer_diameter_m * 0.5, 0.032);
+        const wt = el.wall_thickness_m ?? rOut * 0.14;
+        beamMesh = buildHollowPipe(p1, p2, rOut, wt, mat);
       }
 
-      // Thin black technical edge rings at bend/segment boundaries
+      if (beamMesh) {
+        beamMesh.userData.elementId = el.id;
+        group.add(beamMesh);
+        pickableRef.current.push(beamMesh);
+      }
+
+      // Skip cap spheres at open pipe ends (degree 1) so hollow wall thickness is visible!
+      // Skip corner spheres on i_beam elements to keep crisp steel flange edges.
       for (const [nid, pt] of [
         [el.node_i_id, p1],
         [el.node_j_id, p2],
       ] as [string, THREE.Vector3][]) {
         if (jointAdded.has(nid)) continue;
+        if (renderStyle === "3d" && shape === "i_beam") continue;
+        if (renderStyle === "3d" && shape === "pipe" && (nodeDegree.get(nid) ?? 0) < 2) continue;
         jointAdded.add(nid);
+        const cornerGeom =
+          shape === "box" && renderStyle === "3d"
+            ? (() => {
+                const w = Math.max(el.width_m ?? el.outer_diameter_m, 0.042);
+                return new THREE.BoxGeometry(w, w, w);
+              })()
+            : new THREE.SphereGeometry(renderStyle === "line" ? 0.036 : r * 1.01, 14, 12);
         const sp = new THREE.Mesh(
-          new THREE.SphereGeometry(renderStyle === "line" ? 0.036 : r * 1.01, 14, 12),
+          cornerGeom,
           renderStyle === "line"
             ? new THREE.MeshStandardMaterial({
                 color: theme === "light" ? "#0f172a" : "#e2e8f0",
@@ -1153,7 +1324,13 @@ export function PipeViewport3D({
           const reac = lcRes.support_reactions[sup.support_id];
           if (!reac) continue;
           // Load transferred from pipe into building/anchor = -R_pipe
-          const anchor = computeAnchorLoad(reac, sup.support_type, 160, isEnvLc);
+          const anchor = computeAnchorLoad(
+            reac,
+            sup.support_type,
+            160,
+            isEnvLc,
+            sup.support_id
+          );
           const fVec = toThree([anchor.fx, anchor.fy, anchor.fz]);
           const mag = fVec.length();
           const origin = toThree(sup.coords);

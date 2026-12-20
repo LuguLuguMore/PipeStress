@@ -219,6 +219,42 @@ materials:
       - [20.0, 8.0e6]
       - [40.0, 6.2e6]
 
+  - id: S235JR_RACK
+    standard: EN 10025-2
+    description: Structural steel for ambient pipe racks / mounting channels
+    density_kg_m3: 7850.0
+    poisson: 0.30
+    e_curve:
+      - [20.0, 210.0e9]
+      - [200.0, 210.0e9]
+    alpha_curve:
+      - [20.0, 0.0]
+      - [200.0, 0.0]
+    rp02_curve:
+      - [20.0, 235.0e6]
+      - [200.0, 235.0e6]
+    f_allow_curve:
+      - [20.0, 156.0e6]
+      - [200.0, 156.0e6]
+
+  - id: S355J2
+    standard: EN 10025-2
+    description: High-strength structural steel for crane runways and heavy frames
+    density_kg_m3: 7850.0
+    poisson: 0.30
+    e_curve:
+      - [20.0, 210.0e9]
+      - [200.0, 210.0e9]
+    alpha_curve:
+      - [20.0, 12.0e-6]
+      - [200.0, 12.0e-6]
+    rp02_curve:
+      - [20.0, 355.0e6]
+      - [200.0, 355.0e6]
+    f_allow_curve:
+      - [20.0, 235.0e6]
+      - [200.0, 235.0e6]
+
   - id: HOVGAARD_MAT
     standard: NUREG/CR-1677 / SSLL101A
     description: Hovgaard 3D bend benchmark steel (effective density incl. contents)

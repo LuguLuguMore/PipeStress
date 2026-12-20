@@ -52,7 +52,13 @@ export function LoadCaseMatrix({
             fTotKn: 0,
           };
         }
-        const anc = computeAnchorLoad(reac, sup.support_type, boltSpacingMm, isEnv);
+        const anc = computeAnchorLoad(
+          reac,
+          sup.support_type,
+          boltSpacingMm,
+          isEnv,
+          sup.support_id
+        );
         let utilRatio: number | null = null;
         if (sup.allowable_force_n) {
           const [ax, ay, az] = sup.allowable_force_n;

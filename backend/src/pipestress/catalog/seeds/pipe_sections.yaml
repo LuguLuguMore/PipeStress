@@ -238,6 +238,94 @@ sections:
     outer_diameter_m: 0.054
     wall_thickness_m: 0.0015
 
+  # TGA structural mounting channel equivalents (Hilti MT / Sikla siFramo trapeze racks)
+  - id: RACK_MT80
+    standard: TGA Montageschiene (80x80)
+    nominal_size: MT-80
+    domain: hvac
+    profile_shape: box
+    outer_diameter_m: 0.080
+    wall_thickness_m: 0.0040
+    width_m: 0.080
+    height_m: 0.080
+  - id: RACK_MT41
+    standard: TGA Montageschiene (41x41)
+    nominal_size: MT-41
+    domain: hvac
+    profile_shape: box
+    outer_diameter_m: 0.041
+    wall_thickness_m: 0.0025
+    width_m: 0.041
+    height_m: 0.041
+
+  # EN 10365 structural steel I-/H-beams (crane runways, frames, heavy pipe supports)
+  - id: HEB_160
+    standard: EN 10365
+    nominal_size: HEB 160
+    domain: hvac
+    profile_shape: i_beam
+    outer_diameter_m: 0.160
+    wall_thickness_m: 0.013
+    width_m: 0.160
+    height_m: 0.160
+    flange_thickness_m: 0.013
+    web_thickness_m: 0.008
+  - id: HEB_180
+    standard: EN 10365
+    nominal_size: HEB 180
+    domain: hvac
+    profile_shape: i_beam
+    outer_diameter_m: 0.180
+    wall_thickness_m: 0.014
+    width_m: 0.180
+    height_m: 0.180
+    flange_thickness_m: 0.014
+    web_thickness_m: 0.0085
+  - id: HEB_200
+    standard: EN 10365
+    nominal_size: HEB 200
+    domain: hvac
+    profile_shape: i_beam
+    outer_diameter_m: 0.200
+    wall_thickness_m: 0.015
+    width_m: 0.200
+    height_m: 0.200
+    flange_thickness_m: 0.015
+    web_thickness_m: 0.009
+  - id: HEB_240
+    standard: EN 10365
+    nominal_size: HEB 240
+    domain: hvac
+    profile_shape: i_beam
+    outer_diameter_m: 0.240
+    wall_thickness_m: 0.017
+    width_m: 0.240
+    height_m: 0.240
+    flange_thickness_m: 0.017
+    web_thickness_m: 0.010
+  - id: IPE_200
+    standard: EN 10365
+    nominal_size: IPE 200
+    domain: hvac
+    profile_shape: i_beam
+    outer_diameter_m: 0.200
+    wall_thickness_m: 0.0085
+    width_m: 0.100
+    height_m: 0.200
+    flange_thickness_m: 0.0085
+    web_thickness_m: 0.0056
+  - id: IPE_240
+    standard: EN 10365
+    nominal_size: IPE 240
+    domain: hvac
+    profile_shape: i_beam
+    outer_diameter_m: 0.240
+    wall_thickness_m: 0.0098
+    width_m: 0.120
+    height_m: 0.240
+    flange_thickness_m: 0.0098
+    web_thickness_m: 0.0062
+
   # NUREG/CR-1677 / code_aster SSLL101A Hovgaard 3D bend benchmark
   - id: HOVGAARD_7IN
     standard: NUREG/CR-1677 (Hovgaard)

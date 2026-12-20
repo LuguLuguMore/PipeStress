@@ -25,7 +25,8 @@ export function computeAnchorLoad(
   reac: SupportReaction | { fx: number; fy: number; fz: number; mx: number; my: number; mz: number },
   supportType: string,
   boltSpacingMm = 160,
-  isEnvelope = false
+  isEnvelope = false,
+  supportId = ""
 ): AnchorLoadResult {
   const fx = isEnvelope ? Math.abs(reac.fx) : -reac.fx;
   const fy = isEnvelope ? Math.abs(reac.fy) : -reac.fy;
@@ -38,12 +39,14 @@ export function computeAnchorLoad(
   const fTotalN = Math.hypot(fx, fy, fz);
   const mTotalNm = Math.hypot(mx, my, mz);
 
+  const isCeiling = supportType === "SpringHanger" || supportId.startsWith("ANC_");
+
   let verticalMode: "compression" | "tension" | "neutral" = "neutral";
   if (Math.abs(fz) >= 1.0) {
     if (isEnvelope) {
       verticalMode = "tension";
-    } else if (supportType === "SpringHanger") {
-      // Ceiling hanger: downward load on pipe (fz < 0) pulls ceiling anchor in tension
+    } else if (isCeiling) {
+      // Ceiling hanger or ANC_* anchor: downward load on beam (fz < 0) pulls ceiling in tension
       verticalMode = fz < 0 ? "tension" : "compression";
     } else {
       // Floor / pedestal support: downward load pushes pedestal in compression
@@ -52,11 +55,7 @@ export function computeAnchorLoad(
   }
 
   const a = Math.max(boltSpacingMm / 1000, 0.04);
-  const nPull = isEnvelope
-    ? Math.abs(fz)
-    : supportType === "SpringHanger"
-    ? -fz
-    : fz;
+  const nPull = isEnvelope ? Math.abs(fz) : isCeiling ? -fz : fz;
 
   const boltTensionMaxN = Math.max(0, nPull / 4 + (Math.abs(mx) + Math.abs(my)) / (2 * a));
   const boltShearMaxN = vHorizN / 4 + Math.abs(mz) / (2 * Math.SQRT2 * a);

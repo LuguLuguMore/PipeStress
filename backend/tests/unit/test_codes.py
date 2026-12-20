@@ -35,6 +35,8 @@ def test_all_examples_solve_and_pass_code_check() -> None:
         "anergie_pe100",
         "district_heating_kmr",
         "hvac_seismic",
+        "tga_trapeze_rack",
+        "crane_runway_3t",
         "plant_nonlinear_liftoff",
     }
     for proj_id, project in EXAMPLE_PROJECTS.items():
@@ -185,7 +187,7 @@ def test_api_examples_and_analyze_endpoints() -> None:
     resp_ex = client.get("/examples")
     assert resp_ex.status_code == 200
     examples = resp_ex.json()
-    assert len(examples) == 6
+    assert len(examples) == 8
 
     for ex in examples:
         resp_an = client.post(
@@ -229,3 +231,44 @@ def test_analyze_applied_loads_and_static_equilibrium() -> None:
         assert sum_fx + tot_ext[0] == pytest.approx(0.0, abs=1e-2)
         assert sum_fy + tot_ext[1] == pytest.approx(0.0, abs=1e-2)
         assert sum_fz + tot_ext[2] == pytest.approx(0.0, abs=1e-2)
+
+
+def test_tga_trapeze_rack_structure_and_modal() -> None:
+    project = EXAMPLE_PROJECTS["tga_trapeze_rack"]
+    assert len(project.supports) == 6
+    mesh = generate_mesh(project, CATALOG, max_element_length=0.5, bend_subdivisions=8)
+    results = SOLVER.solve(project, mesh, CATALOG)
+    report = evaluate_code_check(project, mesh, results, CATALOG)
+    assert report.overall_status == "PASS"
+    assert len(results.modal_results) >= 4
+    assert any(e.section_id.startswith("RACK_") for e in mesh.elements)
+
+
+def test_crane_runway_3t_heb200_passes_and_heb160_has_higher_util() -> None:
+    proj_200 = EXAMPLE_PROJECTS["crane_runway_3t"]
+    mesh_200 = generate_mesh(proj_200, CATALOG, max_element_length=0.5, bend_subdivisions=8)
+    res_200 = SOLVER.solve(proj_200, mesh_200, CATALOG)
+    rep_200 = evaluate_code_check(proj_200, mesh_200, res_200, CATALOG)
+    assert rep_200.overall_status == "PASS"
+    assert "deflection" in rep_200.summary_by_category
+    assert "seismic_occasional" in rep_200.summary_by_category
+
+    # Verify HEB 200 strong/weak axis properties are distinct
+    sec_200 = CATALOG.get_section("HEB_200")
+    assert sec_200.profile_shape == "i_beam"
+    assert sec_200.Iy_m4 > sec_200.Iz_m4
+
+    # Downgrading main crane beam to HEB 160 increases utilization and deflection
+    segs_160 = [
+        s.model_copy(update={"section_id": "HEB_160"}) if s.id.startswith("CR_") else s
+        for s in proj_200.segments
+    ]
+    proj_160 = proj_200.model_copy(update={"segments": segs_160})
+    mesh_160 = generate_mesh(proj_160, CATALOG, max_element_length=0.5, bend_subdivisions=8)
+    res_160 = SOLVER.solve(proj_160, mesh_160, CATALOG)
+    rep_160 = evaluate_code_check(proj_160, mesh_160, res_160, CATALOG)
+
+    uz_200 = abs(res_200.load_case_results["LC_HOIST_MID"].displacements["N_B2"].uz)
+    uz_160 = abs(res_160.load_case_results["LC_HOIST_MID"].displacements["N_B2"].uz)
+    assert uz_160 > uz_200
+    assert rep_160.max_utilization > rep_200.max_utilization

@@ -93,10 +93,17 @@ class MeshElementDTO(BaseModel):
     node_i_id: str
     node_j_id: str
     outer_diameter_m: float
+    wall_thickness_m: float = 0.004
+    profile_shape: Literal["pipe", "box", "i_beam"] = "pipe"
+    width_m: float | None = None
+    height_m: float | None = None
+    flange_thickness_m: float | None = None
+    web_thickness_m: float | None = None
     flexibility_factor: float
     sif: float
     is_bend: bool
     has_soil: bool = False
+    is_structural: bool = False
 
 
 class MeshSupportDTO(BaseModel):
@@ -197,8 +204,9 @@ def _compute_element_fields(
             n_abs, mb_abs, t_abs = max_element_end_forces(ef)
             n_signed = max_signed_axial_force(ef)
 
-            sigma_h = hoop_stress_pa(sec, p_max)
-            sigma_lp = pressure_axial_stress_pa(sec, p_max)
+            p_eff = 0.0 if sec.profile_shape != "pipe" else p_max
+            sigma_h = hoop_stress_pa(sec, p_eff)
+            sigma_lp = pressure_axial_stress_pa(sec, p_eff)
             sigma_ax_mean = sigma_lp + (n_signed / sec.area_m2)
             sigma_bend = elem.sif * mb_abs / sec.W_m3
             tau = t_abs / (2.0 * sec.W_m3)
@@ -514,11 +522,18 @@ def _build_mesh_geometry_dto(project: PipingProject, mesh: FEMesh) -> MeshGeomet
             segment_id=e.segment_id,
             node_i_id=mesh.nodes[e.node_i].id,
             node_j_id=mesh.nodes[e.node_j].id,
-            outer_diameter_m=_catalog.get_section(e.section_id).outer_diameter_m,
+            outer_diameter_m=(sec := _catalog.get_section(e.section_id)).outer_diameter_m,
+            wall_thickness_m=sec.wall_thickness_m,
+            profile_shape=sec.profile_shape,
+            width_m=sec.width_m,
+            height_m=sec.height_m,
+            flange_thickness_m=sec.flange_thickness_m,
+            web_thickness_m=sec.web_thickness_m,
             flexibility_factor=e.flexibility_factor,
             sif=e.sif,
             is_bend=e.segment_id in bend_seg_ids,
             has_soil=e.segment_id in soil_seg_ids,
+            is_structural=sec.profile_shape != "pipe",
         )
         for e in mesh.elements
     ]

@@ -398,3 +398,50 @@ def test_live_district_heating_kmr_and_liftoff_examples() -> None:
         assert set(res.load_case_results.keys()) == {lc.id for lc in project.load_cases}
         for lc_res in res.load_case_results.values():
             assert math.isfinite(lc_res.max_displacement_m)
+
+
+@pytest.mark.code_aster
+def test_live_tga_trapeze_rack_code_aster() -> None:
+    aster = _require_aster_worker()
+    linear = LinearBeamSolver()
+    catalog = CatalogStore.default()
+    project = EXAMPLE_PROJECTS["tga_trapeze_rack"]
+    mesh = generate_mesh(project, catalog, max_element_length=0.5, bend_subdivisions=8)
+
+    res_lin = linear.solve(project, mesh, catalog)
+    res_ast = aster.solve(project, mesh, catalog)
+
+    assert set(res_ast.load_case_results.keys()) == {lc.id for lc in project.load_cases}
+    assert len(res_ast.modal_results) >= 2
+    assert res_ast.modal_results[0].frequency_hz == pytest.approx(
+        res_lin.modal_results[0].frequency_hz, rel=0.05
+    )
+
+    # Verify total gravity vertical reaction matches linear solver < 1%
+    tot_fz_lin = sum(r.fz for r in res_lin.load_case_results["LC_G"].support_reactions.values())
+    tot_fz_ast = sum(r.fz for r in res_ast.load_case_results["LC_G"].support_reactions.values())
+    assert tot_fz_ast == pytest.approx(tot_fz_lin, rel=0.01)
+
+
+@pytest.mark.code_aster
+def test_live_crane_runway_3t_code_aster() -> None:
+    aster = _require_aster_worker()
+    linear = LinearBeamSolver()
+    catalog = CatalogStore.default()
+    project = EXAMPLE_PROJECTS["crane_runway_3t"]
+    mesh = generate_mesh(project, catalog, max_element_length=0.5, bend_subdivisions=8)
+
+    res_lin = linear.solve(project, mesh, catalog)
+    res_ast = aster.solve(project, mesh, catalog)
+
+    assert set(res_ast.load_case_results.keys()) == {lc.id for lc in project.load_cases}
+
+    # Mid-span hoist vertical deflection matches linear solver < 1.5%
+    uz_lin = res_lin.load_case_results["LC_HOIST_MID"].displacements["N_B2"].uz
+    uz_ast = res_ast.load_case_results["LC_HOIST_MID"].displacements["N_B2"].uz
+    assert uz_ast == pytest.approx(uz_lin, rel=0.015)
+
+    # Governing end-approach left anchor vertical reaction matches < 1.5%
+    fz_lin = res_lin.load_case_results["LC_HOIST_END"].support_reactions["ANC_L"].fz
+    fz_ast = res_ast.load_case_results["LC_HOIST_END"].support_reactions["ANC_L"].fz
+    assert fz_ast == pytest.approx(fz_lin, rel=0.015)
